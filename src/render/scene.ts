@@ -81,21 +81,26 @@ function makeVariant(color: number, type: TopType): Variant {
   const v = TYPE_VIS[type];
   const g = new THREE.Group();
 
+  // Matte, low-light-friendly: metalness 0 + high roughness so the gentle light
+  // reads as even colour (high metalness with no envMap is what made it look hot).
+  // A faint emissive tinted to the base colour keeps shadowed facets off pure
+  // black without brightening the scene.
+  const emissiveTint = new THREE.Color(color).multiplyScalar(0.16);
   const metal = new THREE.MeshStandardMaterial({
     color,
     flatShading: true,
-    metalness: 0.85,
-    roughness: 0.32,
-    emissive: color,
-    emissiveIntensity: 0.05,
+    metalness: 0.0,
+    roughness: 0.85,
+    emissive: emissiveTint,
+    emissiveIntensity: 1.0,
   });
   const accent = new THREE.MeshStandardMaterial({
-    color: 0xe8edff,
+    color: 0xc8d0e8,
     flatShading: true,
-    metalness: 0.9,
-    roughness: 0.25,
-    emissive: 0x334466,
-    emissiveIntensity: 0.0,
+    metalness: 0.0,
+    roughness: 0.8,
+    emissive: new THREE.Color(0x1a2238),
+    emissiveIntensity: 1.0,
   });
 
   const discMidY = FLOOR_Y + v.discH / 2;
@@ -280,19 +285,14 @@ function buildArena(scene: THREE.Scene, arenaRadius: number): void {
 }
 
 function buildLights(scene: THREE.Scene): void {
-  const hemi = new THREE.HemisphereLight(0x99bbff, 0x202030, 0.7);
+  // Minimal lighting: ONE soft sky/ground fill + ONE gentle directional key.
+  // Total budget ~0.9 (was ~2.45 across 4 lights) — dark/moody but readable.
+  const hemi = new THREE.HemisphereLight(0x8095c0, 0x141420, 0.35);
   scene.add(hemi);
 
-  const ambient = new THREE.AmbientLight(0xffffff, 0.25);
-  scene.add(ambient);
-
-  const key = new THREE.DirectionalLight(0xffffff, 1.1);
+  const key = new THREE.DirectionalLight(0xfff4e0, 0.55);
   key.position.set(6, 12, 6);
   scene.add(key);
-
-  const fill = new THREE.DirectionalLight(0x6688ff, 0.4);
-  fill.position.set(-8, 6, -4);
-  scene.add(fill);
 }
 
 export function createScene(
