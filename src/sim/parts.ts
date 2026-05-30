@@ -3,6 +3,7 @@
 // as DELTAS over a top's per-type base (createTop keeps TYPE_MODS, so a "stock"
 // build leaves stats unchanged). Mirrors boons.ts: data + a pure apply function.
 import type { Top, TopType } from './types';
+import { applySynergies } from './synergies';
 
 export type Slot = 'crest' | 'core' | 'tip';
 
@@ -126,6 +127,9 @@ export function applyParts(top: Top, build: Build): void {
     if (s.dashCdMul) top.dashCdMul *= s.dashCdMul;
     if (s.ringoutRiskMul) top.ringoutRisk *= s.ringoutRiskMul;
   }
+  // Part-combination synergies (deltas on the same fields) — applied AFTER the
+  // per-part deltas but BEFORE the spin pin, so a synergy maxSpin bonus refills.
+  applySynergies(top, build);
   // Keep spin pinned to (possibly changed) maxSpin so the top starts full;
   // launch later scales it down by the launch fraction.
   top.spin = top.maxSpin;
