@@ -23,9 +23,12 @@ export interface SceneApi {
 const CLEAR_COLOR = 0x0b0e1a; // deep navy
 const PLAYER_COLOR = 0x33aaff; // bright blue
 const ENEMY_COLOR = 0xff3b3b; // bold red
-const BOWL_COLOR = 0x1c2240;
-const RIM_COLOR = 0x4a5cff;
-const GRID_COLOR = 0x2a3160;
+const BOWL_COLOR = 0x0a0a12; // near-black matte dish
+const RIM_COLOR = 0xe01010; // bold saturated red rim band
+const FLANGE_COLOR = 0x2a2d38; // mid-dark grey outer shelf
+const PANEL_A = 0x141822; // stadium floor tile tone A
+const PANEL_B = 0x1b2030; // stadium floor tile tone B
+const GROOVE_COLOR = 0x20242e; // concentric ring detail on the bowl
 
 const SPIN_SPEED = 24; // radians/sec at full spin
 const TRAIL_LEN = 14; // trail sample count
@@ -295,67 +298,141 @@ function makeTrail(color: number): { line: THREE.Line; positions: Float32Array }
   return { line, positions };
 }
 
-function buildArena(scene: THREE.Scene, arenaRadius: number): void {
-  // Shallow bowl floor: a wide, very flat cone (disc-like) giving a subtle dish.
-  const floorGeo = new THREE.ConeGeometry(arenaRadius, 0.9, 48, 1, true);
-  floorGeo.rotateX(Math.PI); // open side up -> shallow bowl
-  const floorMat = new THREE.MeshStandardMaterial({
-    color: BOWL_COLOR,
-    flatShading: true,
-    side: THREE.DoubleSide,
-    metalness: 0.0,
-    roughness: 0.9,
-  });
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.position.y = -0.45;
-  scene.add(floor);
+// Bowl-floor height at a given radius fraction (matches the lathe profile), so
+// concentric groove decals sit ON the slope rather than floating.
+function bowlHeightAt(rFrac: number): number {
+  if (rFrac <= 0.3) return -0.5;
+  if (rFrac >= 0.92) return 0.16;
+  // saucer slope: rFrac 0.3..0.85 maps a=0..PI/2
+  const a = Math.min(Math.PI / 2, ((rFrac - 0.3) / 0.55) * (Math.PI / 2));
+  return -0.5 + (1 - Math.cos(a)) * 0.5;
+}
 
-  // Solid disc cap so the bowl isn't see-through from above.
-  const capGeo = new THREE.CircleGeometry(arenaRadius, 48);
-  capGeo.rotateX(-Math.PI / 2);
-  const cap = new THREE.Mesh(
-    capGeo,
+function buildArena(scene: THREE.Scene, arenaRadius: number): void {
+  const R = arenaRadius;
+
+  // --- 1a. Concave BOWL via a single revolved LatheGeometry profile ---------
+  // Sealed apex (starts at x=0) so it's not see-through from overhead. Encodes
+  // flat center -> saucer slope -> rim wall -> lip overhang -> flat flange.
+  const profile: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.5),
+    new THREE.Vector2(0.3 * R, -0.5),
+  ];
+  for (let i = 1; i <= 10; i++) {
+    const a = (i / 10) * (Math.PI / 2);
+    profile.push(new THREE.Vector2(0.3 * R + Math.sin(a) * 0.55 * R, -0.5 + (1 - Math.cos(a)) * 0.5));
+  }
+  profile.push(new THREE.Vector2(0.92 * R, 0.16)); // rim peak
+  profile.push(new THREE.Vector2(0.96 * R, 0.18)); // lip overhang
+  profile.push(new THREE.Vector2(0.985 * R, 0.14));
+  profile.push(new THREE.Vector2(1.0 * R, 0.06)); // flange shelf
+  profile.push(new THREE.Vector2(1.18 * R, 0.04));
+
+  const bowlGeo = new THREE.LatheGeometry(profile, 64);
+  bowlGeo.computeVertexNormals();
+  // Bake center-darkening AO into vertex colours (fakes depth under flat ambient).
+  const pos = bowlGeo.getAttribute('position');
+  const dark = new THREE.Color(0x050507);
+  const edge = new THREE.Color(0x14161f);
+  const colors = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const d = Math.hypot(pos.getX(i), pos.getZ(i));
+    const t = Math.min(1, d / (0.92 * R));
+    c.copy(dark).lerp(edge, t);
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  bowlGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const bowl = new THREE.Mesh(
+    bowlGeo,
     new THREE.MeshStandardMaterial({
       color: BOWL_COLOR,
       flatShading: true,
-      metalness: 0.0,
+      side: THREE.DoubleSide,
+      metalness: 0,
       roughness: 0.95,
+      vertexColors: true,
     }),
   );
-  cap.position.y = -0.44;
-  scene.add(cap);
+  bowl.position.y = 0;
+  scene.add(bowl);
 
-  // Bright rim torus marks the ring-out boundary.
-  const rimGeo = new THREE.TorusGeometry(arenaRadius, 0.18, 8, 64);
+  // --- 1b. Bold RED rim band (the single most saturated element) ------------
+  const rimGeo = new THREE.TorusGeometry(0.94 * R, 0.16, 10, 80);
   rimGeo.rotateX(Math.PI / 2);
   const rim = new THREE.Mesh(
     rimGeo,
     new THREE.MeshStandardMaterial({
       color: RIM_COLOR,
       flatShading: true,
-      emissive: RIM_COLOR,
-      emissiveIntensity: 0.45,
-      metalness: 0.3,
-      roughness: 0.4,
+      emissive: 0x330000, // faint ember so it reads painted, not neon
+      emissiveIntensity: 1.0,
+      metalness: 0,
+      roughness: 0.5,
     }),
   );
-  rim.position.y = 0.0;
+  rim.position.y = 0.17;
   scene.add(rim);
 
-  // Subtle ground grid for depth read.
-  const grid = new THREE.PolarGridHelper(
-    arenaRadius,
-    8,
-    Math.max(1, Math.round(arenaRadius)),
-    64,
-    GRID_COLOR,
-    GRID_COLOR,
+  // --- 1c. Outer flat flange shelf (crisp tone around the lip) --------------
+  const flangeGeo = new THREE.RingGeometry(1.0 * R, 1.18 * R, 64);
+  flangeGeo.rotateX(-Math.PI / 2);
+  const flange = new THREE.Mesh(
+    flangeGeo,
+    new THREE.MeshStandardMaterial({ color: FLANGE_COLOR, flatShading: true, metalness: 0, roughness: 0.9 }),
   );
-  grid.position.y = 0.02;
-  const gridMat = grid.material as THREE.Material;
-  gridMat.transparent = true;
-  gridMat.opacity = 0.35;
-  scene.add(grid);
+  flange.position.y = 0.05;
+  scene.add(flange);
+
+  // --- 1d. SURROUNDING paneled stadium floor (so the dish isn't in void) ----
+  const F = 3.5 * R;
+  const floorGeo = new THREE.PlaneGeometry(F, F, 16, 16);
+  floorGeo.rotateX(-Math.PI / 2);
+  const fpos = floorGeo.getAttribute('position');
+  const fcol = new Float32Array(fpos.count * 3);
+  const pa = new THREE.Color(PANEL_A);
+  const pb = new THREE.Color(PANEL_B);
+  const cell = F / 16;
+  const tmp = new THREE.Color();
+  for (let i = 0; i < fpos.count; i++) {
+    const x = fpos.getX(i);
+    const z = fpos.getZ(i);
+    const col = Math.floor((x + F / 2) / cell);
+    const row = Math.floor((z + F / 2) / cell);
+    tmp.copy((col + row) % 2 === 0 ? pa : pb);
+    // fade toward the edges so the surround sinks into the fog (never out-shines the rim)
+    const d = Math.hypot(x, z);
+    const fade = 1 - 0.55 * Math.min(1, Math.max(0, (d - R) / (F / 2)));
+    fcol[i * 3] = tmp.r * fade;
+    fcol[i * 3 + 1] = tmp.g * fade;
+    fcol[i * 3 + 2] = tmp.b * fade;
+  }
+  floorGeo.setAttribute('color', new THREE.BufferAttribute(fcol, 3));
+  const floor = new THREE.Mesh(
+    floorGeo,
+    new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, metalness: 0, roughness: 1 }),
+  );
+  floor.position.y = -0.02;
+  scene.add(floor);
+
+  // --- 1e. Concentric groove rings on the bowl slope ------------------------
+  const grooveMat = new THREE.MeshStandardMaterial({
+    color: GROOVE_COLOR,
+    flatShading: true,
+    metalness: 0,
+    roughness: 0.9,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  for (const rf of [0.41, 0.63, 0.79]) {
+    const g = new THREE.Mesh(new THREE.RingGeometry((rf - 0.01) * R, (rf + 0.01) * R, 64), grooveMat);
+    g.rotateX(-Math.PI / 2);
+    g.position.y = bowlHeightAt(rf) + 0.01;
+    scene.add(g);
+  }
 }
 
 function buildLights(scene: THREE.Scene): void {
@@ -374,12 +451,12 @@ export function createScene(
   renderer.setClearColor(CLEAR_COLOR, 1);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(CLEAR_COLOR, 18, 34);
+  scene.fog = new THREE.Fog(CLEAR_COLOR, 22, 40); // push far so the back rim/floor don't fog out
 
-  // Fixed angled 3/4 overhead camera; whole bowl visible.
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-  camera.position.set(0, 11, 9);
-  camera.lookAt(0, 0, 0);
+  // Lower, dramatic 3/4 stadium camera; whole bowl + both tops still in frame.
+  const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 100);
+  camera.position.set(0, 8.5, 11.5);
+  camera.lookAt(0, -0.3, 0); // aim at the bowl floor for a more horizon-y read
 
   buildLights(scene);
   buildArena(scene, arenaRadius);
