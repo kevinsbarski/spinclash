@@ -10,7 +10,7 @@ import { createScene } from './render/scene';
 import { createJuice } from './render/juice';
 import { createSfx } from './render/sfx';
 import { createHud } from './ui/hud';
-import { createTypeSelect } from './ui/typeselect';
+import { createBuildSelect } from './ui/buildselect';
 import { createBoonPick } from './ui/boonpick';
 import { createTuner } from './ui/tuner';
 import { createInitialState } from './sim/match';
@@ -37,9 +37,9 @@ function main(): void {
     if (run) chooseBoon(run, index);
   });
 
-  const select = createTypeSelect((playerType) => {
+  const select = createBuildSelect((playerType, build) => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff; // vary runs without Math.random in sim
-    run = createRun(playerType, seed);
+    run = createRun(playerType, seed, build);
     scene.setBuild('player', run.build); // assemble the chosen 3-part body + spirit
     input.launchPressed(); // clear any stale Space latch from the menu
   });
