@@ -59,32 +59,32 @@ export const TUNING = {
   arenaRadius: 6,
   topRadius: 0.5,
   baseMass: 1,
-  maxSpin: 100,
-  spinDecayPerSec: 0.9,          // base passive bleed (was 1.5 — fights were decided by attrition too fast)
+  maxSpin: 140,                  // bigger spin pool → longer, tenser fights (was 100)
+  spinDecayPerSec: 0.8,          // passive bleed = slow backstop only (was 0.9/1.5); collisions decide fights
   accel: 18,
   maxSpeed: 7,
   friction: 4,
   dashImpulse: 9,
   dashCooldown: 1.2,
-  dashSpinCost: 8,
+  dashSpinCost: 11,              // ~8% of the 140 pool (scaled from 8/100)
   bowlPull: 2.2,
   knockbackScale: 1.0,
   restitution: 0.8,             // collision bounciness 0..1 (was hardcoded in physics)
-  spinDrainScale: 0.6,
+  spinDrainScale: 0.22,         // THE fix: collisions were ~10x too strong; a fight now needs many exchanges (was 0.6)
   shieldDrainMul: 0.45,
   shieldKnockbackMul: 0.6,
-  wobbleThreshold: 25,
+  wobbleThreshold: 35,          // keep the wobble band at 25% of the new 140 pool (was 25 of 100)
   ringoutGrace: 0.25,
   // --- Phase 2 ---
   specialChargePerImpact: 0.05, // special charge (0..1) gained per unit impact, per top
   specialLungeSpeed: 16,
   specialShockRadius: 2.6,
   specialKnockback: 15,
-  specialSpinDamage: 20,
-  spiritStaminaHeal: 12,        // spin restored by the stamina spirit buff (others scale this)
+  specialSpinDamage: 28,        // ~20% finisher of the 140 pool (scaled from 20/100)
+  spiritStaminaHeal: 17,        // spin restored by the stamina spirit buff (~12% of pool; scaled from 12/100)
   spiritAttackKnockback: 10,    // extra knockback added by the attack spirit buff
-  launchMinSpinFrac: 0.7,       // starting spin fraction at a poor launch
-  launchBonusFrac: 0.45,        // extra fraction from a perfect launch (=> up to 1.15x overcharge)
+  launchMinSpinFrac: 0.85,      // tops start near-full (was 0.7 — they began 30% down)
+  launchBonusFrac: 0.25,        // perfect launch = 1.10x overcharge; tighter launch spread (was 0.45)
   launchSweepSpeed: 1.3,        // launch power units per second (triangle 0..1)
   enemyLaunchTarget: 0.85,      // AI locks its launch around here
   roundOverSeconds: 1.8,        // auto-advance delay between rounds
