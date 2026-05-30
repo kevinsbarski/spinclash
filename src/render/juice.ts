@@ -140,11 +140,9 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
             (HITSTOP_MIN_FRAMES + t * (HITSTOP_MAX_FRAMES - HITSTOP_MIN_FRAMES)) / 60,
           );
         }
-        // On-entity flash/squash — flash BOTH tops here is wrong; the impact event
-        // doesn't carry who-was-struck, so we flash both but subtly. (Mesh redesign
-        // will switch to a struck-only glow once the event carries a defender.)
-        punchTop(sceneApi.meshFor('player') as THREE.Object3D | null);
-        punchTop(sceneApi.meshFor('enemy') as THREE.Object3D | null);
+        // On-entity flash/squash on the STRUCK top only (the impact event carries
+        // the defender = whoever lost the most spin). Minimal, on-entity feedback.
+        punchTop(sceneApi.meshFor(e.defender) as THREE.Object3D | null);
         // Sparks only on meaningful contact. NO screen shake on normal hits.
         if (impact >= SPARK_MIN_IMPACT) spawnSparks(e.pos.x, e.pos.y, impact);
       } else if (e.kind === 'ko') {

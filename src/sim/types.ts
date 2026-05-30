@@ -38,7 +38,7 @@ export interface InputState {
 }
 
 export type SimEvent =
-  | { kind: 'impact'; strength: number; pos: Vec2 }
+  | { kind: 'impact'; strength: number; pos: Vec2; defender: Top['id'] }
   | { kind: 'dash'; who: Top['id'] }
   | { kind: 'wobble'; who: Top['id'] }
   | { kind: 'ringout'; who: Top['id'] }

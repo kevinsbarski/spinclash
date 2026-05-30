@@ -140,18 +140,23 @@ export function resolveCollision(a: Top, b: Top): SimEvent | null {
   const impact = Math.abs(vAN);
   // Each top damages the OTHER (attacker -> defender). The defender's loss scales
   // by typeMatrix[attacker][defender] and is reduced if the defender shields.
-  applyDrain(a, b, impact); // a is attacker, b defender
-  applyDrain(b, a, impact); // b is attacker, a defender
+  const bLoss = applyDrain(a, b, impact); // a attacks b
+  const aLoss = applyDrain(b, a, impact); // b attacks a
+  // The "defender" for feedback = the top that lost the most spin (got hit harder),
+  // so juice flashes only the struck top, not both.
+  const defender: Top['id'] = bLoss >= aLoss ? b.id : a.id;
 
+  // Contact point sits on the line between the two tops (A's surface toward B).
   const at: { x: number; y: number } = {
     x: a.pos.x + nx * a.radius,
     y: a.pos.y + ny * a.radius,
   };
 
-  return { kind: 'impact', strength: impact, pos: at };
+  return { kind: 'impact', strength: impact, pos: at, defender };
 }
 
-function applyDrain(attacker: Top, defender: Top, impact: number): void {
+// Returns the spin actually lost by the defender (for picking who got hit harder).
+function applyDrain(attacker: Top, defender: Top, impact: number): number {
   const mult = TYPE_MATRIX[attacker.type][defender.type];
   const shield = defender.shielding ? TUNING.shieldDrainMul : 1;
   // Boon modifiers: attacker's dealMul scales output, defender's takeMul scales intake.
@@ -161,4 +166,5 @@ function applyDrain(attacker: Top, defender: Top, impact: number): void {
   if (attacker.lifesteal > 0) {
     attacker.spin = Math.min(attacker.maxSpin, attacker.spin + loss * attacker.lifesteal);
   }
+  return loss;
 }

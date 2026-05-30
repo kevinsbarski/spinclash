@@ -75,6 +75,7 @@ export function triggerSpecial(self: Top, opponent: Top): SimEvent[] {
       kind: 'impact',
       strength: TUNING.specialLungeSpeed,
       pos: { x: opponent.pos.x, y: opponent.pos.y },
+      defender: opponent.id,
     });
   }
   return events;
