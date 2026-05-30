@@ -32,44 +32,62 @@ const TRAIL_LEN = 14; // trail sample count
 const MOVE_TRAIL_THRESHOLD = 0.6; // min speed before trail brightens
 const FLOOR_Y = 0.06; // disc bottom sits just above the bowl floor
 
-const IDS: TopId[] = ['player', 'enemy'];
-const TYPES: TopType[] = ['attack', 'defense', 'stamina', 'balance'];
+const SPIRIT_DURATION = 1.0; // seconds: rise -> hold -> recede
+const SPIRIT_PEAK = 4.2; // peak height (world units) the avatar rises to
 
-// Show-accurate beyblade anatomy, low-poly: a WIDE faceted metallic Forge Disc
-// (wider than tall), radial blades on the rim, an Energy Layer + emblem cap on
-// top, and a Performance-Tip driver below. Each type reads at a glance:
-//   attack  = jagged spikes, sharp tip, lighter/faceted
-//   defense = wide heavy smooth ring, blocky bumps, ball tip (tank)
-//   stamina = slim & tall, few smooth fins, fine point (outlasts)
-//   balance = rounded all-rounder
-interface TypeVisual {
-  disc: number; // forge-disc radius
-  discH: number; // forge-disc height
-  seg: number; // facet count (low = chunky, high = smooth)
+const IDS: TopId[] = ['player', 'enemy'];
+
+// A beyblade is assembled from THREE swappable parts (Crest / Core / Tip). The
+// Crest owns the wide faceted Energy-Layer cap + rim blades + disc radius/facets
+// + a default disc height & tip; the Core can OVERRIDE disc height/facets; the
+// Tip can OVERRIDE the driver shape. A stock build keeps the type's iconic look.
+interface ResolvedVisual {
+  disc: number;
+  discH: number;
+  seg: number;
   blades: number;
   bladeKind: 'spike' | 'block' | 'fin';
   bladeLen: number;
   tip: 'sharp' | 'ball' | 'point';
 }
 
-const TYPE_VIS: Record<TopType, TypeVisual> = {
-  attack: { disc: 0.5, discH: 0.18, seg: 6, blades: 4, bladeKind: 'spike', bladeLen: 0.3, tip: 'sharp' },
-  defense: { disc: 0.62, discH: 0.3, seg: 16, blades: 8, bladeKind: 'block', bladeLen: 0.12, tip: 'ball' },
-  stamina: { disc: 0.44, discH: 0.36, seg: 20, blades: 3, bladeKind: 'fin', bladeLen: 0.14, tip: 'point' },
-  balance: { disc: 0.52, discH: 0.24, seg: 9, blades: 6, bladeKind: 'fin', bladeLen: 0.18, tip: 'point' },
-};
+// Merge crest defaults with core/tip overrides into a complete visual.
+function resolveBuildVisual(build: Build): ResolvedVisual {
+  const crest = (PARTS[build.crest]?.visual ?? {}) as PartVisual;
+  const core = (PARTS[build.core]?.visual ?? {}) as PartVisual;
+  const tip = (PARTS[build.tip]?.visual ?? {}) as PartVisual;
+  const pick = <K extends keyof PartVisual>(k: K, fallback: NonNullable<PartVisual[K]>): NonNullable<PartVisual[K]> =>
+    (tip[k] ?? core[k] ?? crest[k] ?? fallback) as NonNullable<PartVisual[K]>;
+  return {
+    disc: pick('disc', 0.5),
+    discH: pick('discH', 0.24),
+    seg: pick('seg', 10),
+    blades: pick('blades', 6),
+    bladeKind: pick('bladeKind', 'fin'),
+    bladeLen: pick('bladeLen', 0.18),
+    tip: pick('tip', 'point'),
+  };
+}
 
-interface Variant {
-  group: THREE.Group; // the whole beyblade body for this type
+interface Assembled {
+  group: THREE.Group; // the whole beyblade body for this build
   blur: THREE.Mesh; // translucent spin-blur halo (opacity driven by spin)
 }
 
-/** Per-top render bookkeeping (interpolation + spin + trail + per-type meshes). */
+const spiritTypeOf = (b: Build): TopType => PARTS[b.crest]?.stats.type ?? 'balance';
+const buildKeyOf = (b: Build): string => `${b.crest}|${b.core}|${b.tip}`;
+
+/** Per-top render bookkeeping (interpolation + spin + trail + assembled build). */
 interface TopRender {
   group: THREE.Group; // owns lean/squash/topple; juice flashes children
-  spinPivot: THREE.Group; // child that we spin around Y (holds all variants)
-  variants: Map<TopType, Variant>;
-  type: TopType | null; // currently-shown type
+  spinPivot: THREE.Group; // child that we spin around Y (holds the assembled body)
+  color: number;
+  assembled: Assembled;
+  buildKey: string; // crest|core|tip — reassemble only when this changes
+  spirit: THREE.Group; // translucent beast avatar above the top (special VFX)
+  spiritType: TopType;
+  spiritTimer: number; // >0 while erupting (counts down)
+  spiritCharge: number; // 0..1 charge at fire time → scales the avatar
   prevX: number;
   prevZ: number;
   curX: number;
@@ -79,44 +97,22 @@ interface TopRender {
   trailPos: Float32Array;
 }
 
-// Build one fully-formed beyblade body for a given team colour + type.
-function makeVariant(color: number, type: TopType): Variant {
-  const v = TYPE_VIS[type];
-  const g = new THREE.Group();
-
-  // Matte, low-light-friendly: metalness 0 + high roughness so the gentle light
-  // reads as even colour (high metalness with no envMap is what made it look hot).
-  // A faint emissive tinted to the base colour keeps shadowed facets off pure
-  // black without brightening the scene.
-  const emissiveTint = new THREE.Color(color).multiplyScalar(0.16);
-  const metal = new THREE.MeshStandardMaterial({
-    color,
-    flatShading: true,
-    metalness: 0.0,
-    roughness: 0.85,
-    emissive: emissiveTint,
-    emissiveIntensity: 1.0,
-  });
-  const accent = new THREE.MeshStandardMaterial({
-    color: 0xc8d0e8,
-    flatShading: true,
-    metalness: 0.0,
-    roughness: 0.8,
-    emissive: new THREE.Color(0x1a2238),
-    emissiveIntensity: 1.0,
-  });
-
-  const discMidY = FLOOR_Y + v.discH / 2;
-
-  // Forge Disc — the iconic wide faceted metallic weight ring.
+// --- part mesh builders ------------------------------------------------------
+function makeCoreMesh(v: ResolvedVisual, metal: THREE.Material): THREE.Mesh {
+  // Forge Disc / Core — the iconic wide faceted metallic weight ring.
   const disc = new THREE.Mesh(
     new THREE.CylinderGeometry(v.disc, v.disc * 0.95, v.discH, v.seg),
     metal,
   );
-  disc.position.y = discMidY;
-  g.add(disc);
+  disc.position.y = FLOOR_Y + v.discH / 2;
+  return disc;
+}
 
-  // Energy Layer — a smaller cap stacked on the disc.
+function makeCrestMesh(v: ResolvedVisual, metal: THREE.Material, accent: THREE.Material): THREE.Group {
+  // Energy Layer / Crest — cap + emblem + radial blades (the type personality).
+  const g = new THREE.Group();
+  const discMidY = FLOOR_Y + v.discH / 2;
+
   const elH = v.discH * 0.6;
   const el = new THREE.Mesh(
     new THREE.CylinderGeometry(v.disc * 0.62, v.disc * 0.72, elH, v.seg),
@@ -125,7 +121,6 @@ function makeVariant(color: number, type: TopType): Variant {
   el.position.y = FLOOR_Y + v.discH + elH / 2;
   g.add(el);
 
-  // Emblem / face cap (contrasting), with a team-colour centre dot.
   const emH = 0.07;
   const em = new THREE.Mesh(
     new THREE.CylinderGeometry(v.disc * 0.42, v.disc * 0.5, emH, Math.min(v.seg, 12)),
@@ -140,22 +135,6 @@ function makeVariant(color: number, type: TopType): Variant {
   dot.position.y = em.position.y + emH * 0.4;
   g.add(dot);
 
-  // Performance Tip / Driver — the point it spins on.
-  let tip: THREE.Mesh;
-  if (v.tip === 'ball') {
-    tip = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), metal);
-    tip.position.y = FLOOR_Y - 0.04;
-  } else {
-    const r = v.tip === 'sharp' ? 0.07 : 0.12;
-    const h = v.tip === 'sharp' ? 0.46 : 0.3;
-    const tg = new THREE.ConeGeometry(r, h, 8);
-    tg.rotateX(Math.PI); // point downward
-    tip = new THREE.Mesh(tg, metal);
-    tip.position.y = FLOOR_Y - h / 2;
-  }
-  g.add(tip);
-
-  // Radial blades on the disc rim — the per-type personality.
   for (let i = 0; i < v.blades; i++) {
     const a = (i / v.blades) * Math.PI * 2;
     let blade: THREE.Mesh;
@@ -176,38 +155,130 @@ function makeVariant(color: number, type: TopType): Variant {
     blade.rotation.y = -a;
     g.add(blade);
   }
+  return g;
+}
 
-  // Spin-blur halo — a flat translucent ring that fades in with RPM so fast
-  // spin reads as an afterimage rather than discrete blades. No emissive (juice
-  // flash must not touch it).
+function makeTipMesh(v: ResolvedVisual, metal: THREE.Material): THREE.Mesh {
+  // Performance Tip / Driver — the point it spins on.
+  let tip: THREE.Mesh;
+  if (v.tip === 'ball') {
+    tip = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), metal);
+    tip.position.y = FLOOR_Y - 0.04;
+  } else {
+    const r = v.tip === 'sharp' ? 0.07 : 0.12;
+    const h = v.tip === 'sharp' ? 0.46 : 0.3;
+    const tg = new THREE.ConeGeometry(r, h, 8);
+    tg.rotateX(Math.PI); // point downward
+    tip = new THREE.Mesh(tg, metal);
+    tip.position.y = FLOOR_Y - h / 2;
+  }
+  return tip;
+}
+
+// Assemble a full beyblade body from a Build: Crest + Core + Tip + spin-blur.
+function assembleBuild(color: number, build: Build): Assembled {
+  const v = resolveBuildVisual(build);
+  const g = new THREE.Group();
+
+  const metal = new THREE.MeshStandardMaterial({
+    color,
+    flatShading: true,
+    metalness: 0.0,
+    roughness: 0.85,
+    emissive: new THREE.Color(color).multiplyScalar(0.16),
+    emissiveIntensity: 1.0,
+  });
+  const accent = new THREE.MeshStandardMaterial({
+    color: 0xc8d0e8,
+    flatShading: true,
+    metalness: 0.0,
+    roughness: 0.8,
+    emissive: new THREE.Color(0x1a2238),
+    emissiveIntensity: 1.0,
+  });
+
+  g.add(makeCoreMesh(v, metal)); // mid
+  g.add(makeCrestMesh(v, metal, accent)); // top
+  g.add(makeTipMesh(v, metal)); // bottom
+
+  // Spin-blur halo — fades in with RPM so fast spin reads as an afterimage.
   const blur = new THREE.Mesh(
     new THREE.TorusGeometry(v.disc * 1.04, v.disc * 0.16, 6, 28),
     new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false }),
   );
   blur.rotation.x = Math.PI / 2;
-  blur.position.y = discMidY;
+  blur.position.y = FLOOR_Y + v.discH / 2;
   g.add(blur);
 
   return { group: g, blur };
 }
 
-// A top is a group -> spinPivot -> all four type variants (only one visible).
-function makeTopMesh(color: number): {
+// --- spirit avatar (translucent low-poly beast that erupts on the special) ---
+function makeSpiritMesh(def: SpiritDef): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({
+    color: def.color,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const add = (geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): void => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    g.add(m);
+  };
+
+  if (def.beast === 'phoenix') {
+    add(new THREE.ConeGeometry(0.35, 1.4, 6), 0, 0.2, 0); // body
+    add(new THREE.ConeGeometry(0.22, 0.5, 6), 0, 1.05, 0); // head
+    add(new THREE.ConeGeometry(0.5, 1.3, 4), -0.7, 0.35, 0, 0, 0, Math.PI / 2.2); // wing
+    add(new THREE.ConeGeometry(0.5, 1.3, 4), 0.7, 0.35, 0, 0, 0, -Math.PI / 2.2); // wing
+  } else if (def.beast === 'turtle') {
+    add(new THREE.SphereGeometry(0.7, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0, 0.1, 0); // shell
+    add(new THREE.SphereGeometry(0.28, 8, 6), 0, 0.15, 0.7); // head
+    for (const sx of [-0.5, 0.5]) for (const sz of [-0.45, 0.45]) add(new THREE.SphereGeometry(0.18, 6, 5), sx, 0, sz);
+  } else if (def.beast === 'serpent') {
+    for (let i = 0; i < 5; i++) {
+      const r = 0.34 - i * 0.05;
+      add(new THREE.SphereGeometry(r, 8, 6), Math.sin(i * 1.1) * 0.28, 0.1 + i * 0.34, Math.cos(i * 1.1) * 0.28);
+    }
+    add(new THREE.ConeGeometry(0.22, 0.5, 6), Math.sin(5 * 1.1) * 0.28, 0.1 + 5 * 0.34, Math.cos(5 * 1.1) * 0.28); // head
+  } else {
+    add(new THREE.BoxGeometry(0.7, 0.7, 1.1), 0, 0.4, 0); // body
+    add(new THREE.BoxGeometry(0.6, 0.6, 0.6), 0, 0.75, 0.7); // head
+    add(new THREE.ConeGeometry(0.14, 0.28, 4), -0.2, 1.1, 0.7); // ear
+    add(new THREE.ConeGeometry(0.14, 0.28, 4), 0.2, 1.1, 0.7); // ear
+  }
+
+  g.visible = false;
+  return g;
+}
+
+// Dispose all geometries/materials under an object (when reassembling a build).
+function disposeObject(obj: THREE.Object3D): void {
+  obj.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry) m.geometry.dispose();
+    const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+    else if (mat) mat.dispose();
+  });
+}
+
+// A top = group -> spinPivot -> one assembled build body (+ a spirit sibling).
+function makeTopMesh(color: number, build: Build): {
   group: THREE.Group;
   spinPivot: THREE.Group;
-  variants: Map<TopType, Variant>;
+  assembled: Assembled;
 } {
   const group = new THREE.Group();
   const spinPivot = new THREE.Group();
   group.add(spinPivot);
-  const variants = new Map<TopType, Variant>();
-  for (const t of TYPES) {
-    const variant = makeVariant(color, t);
-    variant.group.visible = t === 'balance'; // default; sync() corrects to real type
-    spinPivot.add(variant.group);
-    variants.set(t, variant);
-  }
-  return { group, spinPivot, variants };
+  const assembled = assembleBuild(color, build);
+  spinPivot.add(assembled.group);
+  return { group, spinPivot, assembled };
 }
 
 function makeTrail(color: number): { line: THREE.Line; positions: Float32Array } {
@@ -289,11 +360,7 @@ function buildArena(scene: THREE.Scene, arenaRadius: number): void {
 
 function buildLights(scene: THREE.Scene): void {
   // NO lighting effect: a single flat AmbientLight illuminates every surface
-  // equally — no direction, no highlight, no specular, no gradient. There is no
-  // directional/point/spot/hemisphere light at all, so nothing casts shading.
-  // (Ambient must stay: with MeshStandard materials and zero lights the scene
-  // renders pure black. This is the flattest possible look while staying visible;
-  // colour reads from the materials' flat base + faint emissive tint.)
+  // equally — no direction, no highlight, no specular, no gradient.
   const ambient = new THREE.AmbientLight(0xffffff, 0.7);
   scene.add(ambient);
 }
@@ -375,6 +442,12 @@ export function createScene(
     }
   }
 
+  function setBuild(id: TopId, build: Build): void {
+    desiredBuild.set(id, build);
+    const tr = tops.get(id);
+    if (tr) applyBuild(tr, build);
+  }
+
   // Erupt the spirit avatar for whoever fired the special this tick.
   function notify(events: SimEvent[]): void {
     for (const e of events) {
@@ -386,12 +459,6 @@ export function createScene(
         }
       }
     }
-  }
-
-  function setBuild(id: TopId, build: Build): void {
-    desiredBuild.set(id, build);
-    const tr = tops.get(id);
-    if (tr) applyBuild(tr, build);
   }
 
   function setCanvasSize(): void {
@@ -406,7 +473,6 @@ export function createScene(
 
   function pushTrail(tr: TopRender, x: number, y: number, z: number): void {
     const p = tr.trailPos;
-    // shift back by one sample
     for (let i = TRAIL_LEN - 1; i > 0; i--) {
       p[i * 3] = p[(i - 1) * 3];
       p[i * 3 + 1] = p[(i - 1) * 3 + 1];
@@ -448,11 +514,23 @@ export function createScene(
     const blurMat = tr.assembled.blur.material as THREE.MeshBasicMaterial;
     blurMat.opacity = dead ? 0 : Math.min(0.4, spinFrac * 0.45);
 
+    tr.group.position.set(x, 0, z);
+
+    // Visual lean: tilt in the velocity (facing) direction; wobble when WOBBLING.
+    const speed = Math.hypot(top.vel.x, top.vel.y);
+    const inv = speed > 1e-4 ? 1 / speed : 0;
+    const fx = top.vel.x * inv; // world-X heading
+    const fz = top.vel.y * inv; // world-Z heading
+    const leanBase = Math.min(0.35, speed * 0.18);
+    const wobbleAmp = wobbling ? 0.28 : 0.0;
+    const wob = Math.sin(tr.spinPhase * 0.5) * wobbleAmp;
+    tr.group.rotation.x = leanBase * fz + wob;
+    tr.group.rotation.z = -leanBase * fx + wob * 0.7;
+
     // Spirit avatar: erupt up (0→peak) with opacity rise, hold, then recede.
     if (tr.spiritTimer > 0) {
       tr.spiritTimer = Math.max(0, tr.spiritTimer - 1 / 60);
       const p = 1 - tr.spiritTimer / SPIRIT_DURATION; // 0..1 over the move
-      // rise fast (0..0.35), hold (0.35..0.7), recede (0.7..1)
       const env = p < 0.35 ? p / 0.35 : p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
       const scale = (0.7 + 0.5 * tr.spiritCharge) * (0.4 + 0.6 * env);
       tr.spirit.visible = true;
@@ -466,20 +544,6 @@ export function createScene(
     } else if (tr.spirit.visible) {
       tr.spirit.visible = false;
     }
-
-    tr.group.position.set(x, 0, z);
-
-    // Visual lean: tilt in the velocity (facing) direction; wobble when WOBBLING.
-    const speed = Math.hypot(top.vel.x, top.vel.y);
-    const inv = speed > 1e-4 ? 1 / speed : 0;
-    const fx = top.vel.x * inv; // world-X heading
-    const fz = top.vel.y * inv; // world-Z heading
-    const leanBase = Math.min(0.35, speed * 0.18);
-    const wobbleAmp = wobbling ? 0.28 : 0.0;
-    const wob = Math.sin(tr.spinPhase * 0.5) * wobbleAmp;
-    // Lean forward: tilt the body toward the heading direction.
-    tr.group.rotation.x = leanBase * fz + wob;
-    tr.group.rotation.z = -leanBase * fx + wob * 0.7;
 
     if (dead) {
       // Topple: lay the top on its side and sink it into the floor.
