@@ -2,6 +2,8 @@
 
 > Working title. 3D browser beyblade arena game. Phase 1 goal: **nail the keyboard movement + combat feel.**
 
+> **Reconciled 2026-05-30 (post-build):** Phase 1 shipped & verified working. The implemented `src/sim/types.ts` is the authoritative contract; the type/tuning blocks below were updated to match the real code (the original pseudo-types diverged: gameplay plane is XY not XZ, type/state enums are lowercase, `SimEvent` uses `kind`, `GameState` uses `elapsed`, and `TUNING` carries no `dt`/`typeMatrix` — juice owns its own constants in `render/juice.ts`, and the deal-multiplier matrix lives in `sim/physics.ts`). Note: only 3 top types shipped (`attack`/`defense`/`balance`); **Phase 2 adds `stamina` + the full soft triangle.**
+
 ## Decisions (locked)
 
 - **Rendering:** Three.js, flat-shaded / low-poly arcade look, fixed **angled 3/4 overhead** camera.
@@ -31,69 +33,56 @@
 ## Core types (the contract)
 
 ```ts
-export type Vec2 = { x: number; z: number };           // gameplay plane (XZ); y is visual only
-export type TopType = 'ATTACK' | 'DEFENSE' | 'STAMINA' | 'BALANCE';
-export type TopState = 'SPINNING' | 'WOBBLING' | 'DEAD';
+export type Vec2 = { x: number; y: number };            // gameplay plane is XY; render maps y -> world Z
+export type TopType = 'attack' | 'defense' | 'balance'; // Phase 2 adds 'stamina'
+export type TopState = 'spinning' | 'wobbling' | 'dead';
 
 export interface Top {
   id: 'player' | 'enemy';
-  pos: Vec2; vel: Vec2;
-  mass: number; radius: number;
-  spin: number; maxSpin: number;     // stamina/HP, 0..maxSpin
   type: TopType;
+  pos: Vec2; vel: Vec2;
+  spin: number; maxSpin: number;     // stamina/HP, 0 = dead
+  radius: number; mass: number;
   state: TopState;
-  dashCooldown: number; dashTimer: number;  // seconds
+  dashCooldown: number;              // seconds remaining
   shielding: boolean;
-  facing: Vec2;                      // last move dir (for idle dash + visual lean)
+  angle: number;                     // visual spin angle (radians)
 }
 
-export interface InputState { move: Vec2; dash: boolean; shield: boolean; }  // move pre-normalized, len 0..1
+export interface InputState { move: Vec2; dash: boolean; shield: boolean; }  // move normalized, 0..1
 
 export type SimEvent =
-  | { type: 'impact'; at: Vec2; normal: Vec2; strength: number; attacker: Top['id']; defender: Top['id'] }
-  | { type: 'dash'; who: Top['id']; dir: Vec2 }
-  | { type: 'ringout'; who: Top['id'] }
-  | { type: 'ko'; loser: Top['id']; winner: Top['id'] }
-  | { type: 'wobble'; who: Top['id'] };
+  | { kind: 'impact'; strength: number; pos: Vec2 }
+  | { kind: 'dash'; who: Top['id'] }
+  | { kind: 'wobble'; who: Top['id'] }
+  | { kind: 'ringout'; who: Top['id'] }
+  | { kind: 'ko'; who: Top['id'] };
 
 export interface GameState {
-  tops: Top[];
+  tops: Top[];                       // [player, enemy]
   arenaRadius: number;
   status: 'playing' | 'won' | 'lost';
-  time: number;
+  elapsed: number;                   // seconds
 }
 ```
 
 ## Tuning constants (initial — to be felt-tuned)
 
 ```ts
+// As-built (src/sim/types.ts). Spin is on a 0..100 scale (maxSpin=100).
 export const TUNING = {
-  dt: 1 / 60,
-  moveAccel: 60,            // how fast velocity eases to target (1/s) -> "weight"
-  maxSpeed: 9,             // units/s
-  friction: 4,             // velocity decay when no input (1/s)
-  bowlPull: 3.2,           // inward accel = bowlPull * distFromCenter
-  arenaRadius: 7,
-  restitution: 0.8,        // collision bounciness 0..1
-  positionalCorrection: 0.6,
-  spinDrainK: 0.9,         // spinLost = k * impact * typeMult
-  passiveDrain: 0.6,       // spin/s baseline decay
-  wobbleThreshold: 0.25,   // fraction of maxSpin
-  dashSpeed: 22,           // impulse speed
-  dashDuration: 0.14,      // s
-  dashCooldown: 0.6,       // s
-  shieldDrainMult: 0.4,    // spin drain reduction while shielding (defender)
-  shieldPassiveMult: 1.5,  // extra passive drain while holding shield
-  hitStopMaxFrames: 8,
-  koSlowmoScale: 0.25,
-  koSlowmoSeconds: 1.0,
-  typeMatrix: {            // attacker -> defender deal multiplier (soft 1.0..1.5)
-    ATTACK:  { ATTACK: 1, DEFENSE: 0.8, STAMINA: 1.4, BALANCE: 1 },
-    DEFENSE: { ATTACK: 1.3, DEFENSE: 1, STAMINA: 0.8, BALANCE: 1 },
-    STAMINA: { ATTACK: 0.8, DEFENSE: 1.4, STAMINA: 1, BALANCE: 1 },
-    BALANCE: { ATTACK: 1, DEFENSE: 1, STAMINA: 1, BALANCE: 1 },
-  },
+  arenaRadius: 6, topRadius: 0.5, baseMass: 1, maxSpin: 100,
+  spinDecayPerSec: 1.5,           // passive drain
+  accel: 18, maxSpeed: 7, friction: 4,
+  dashImpulse: 9, dashCooldown: 1.2, dashSpinCost: 8,
+  bowlPull: 2.2,
+  knockbackScale: 1.0, spinDrainScale: 0.6,
+  shieldDrainMul: 0.45, shieldKnockbackMul: 0.6,
+  wobbleThreshold: 25,            // absolute spin (not a fraction)
+  ringoutGrace: 0.25,
 } as const;
+// Deal-multiplier matrix (TYPE_MATRIX) lives in sim/physics.ts.
+// Hit-stop / KO slow-mo / shake constants live in render/juice.ts (juice owns its tuning).
 ```
 
 ## Physics (the feel)
