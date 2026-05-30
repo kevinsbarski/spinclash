@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { GameState, Top } from '../sim/types';
+import type { GameState, Top, TopType } from '../sim/types';
 
 type TopId = 'player' | 'enemy';
 
@@ -24,19 +24,49 @@ const BOWL_COLOR = 0x1c2240;
 const RIM_COLOR = 0x4a5cff;
 const GRID_COLOR = 0x2a3160;
 
-const TOP_RADIUS = 0.45; // visual silhouette radius
-const TOP_HEIGHT = 1.1; // total visual height (cone + cylinder)
 const SPIN_SPEED = 24; // radians/sec at full spin
 const TRAIL_LEN = 14; // trail sample count
 const MOVE_TRAIL_THRESHOLD = 0.6; // min speed before trail brightens
+const FLOOR_Y = 0.06; // disc bottom sits just above the bowl floor
 
 const IDS: TopId[] = ['player', 'enemy'];
+const TYPES: TopType[] = ['attack', 'defense', 'stamina', 'balance'];
 
-/** Per-top render bookkeeping (interpolation + spin + trail). */
+// Show-accurate beyblade anatomy, low-poly: a WIDE faceted metallic Forge Disc
+// (wider than tall), radial blades on the rim, an Energy Layer + emblem cap on
+// top, and a Performance-Tip driver below. Each type reads at a glance:
+//   attack  = jagged spikes, sharp tip, lighter/faceted
+//   defense = wide heavy smooth ring, blocky bumps, ball tip (tank)
+//   stamina = slim & tall, few smooth fins, fine point (outlasts)
+//   balance = rounded all-rounder
+interface TypeVisual {
+  disc: number; // forge-disc radius
+  discH: number; // forge-disc height
+  seg: number; // facet count (low = chunky, high = smooth)
+  blades: number;
+  bladeKind: 'spike' | 'block' | 'fin';
+  bladeLen: number;
+  tip: 'sharp' | 'ball' | 'point';
+}
+
+const TYPE_VIS: Record<TopType, TypeVisual> = {
+  attack: { disc: 0.5, discH: 0.18, seg: 6, blades: 4, bladeKind: 'spike', bladeLen: 0.3, tip: 'sharp' },
+  defense: { disc: 0.62, discH: 0.3, seg: 16, blades: 8, bladeKind: 'block', bladeLen: 0.12, tip: 'ball' },
+  stamina: { disc: 0.44, discH: 0.36, seg: 20, blades: 3, bladeKind: 'fin', bladeLen: 0.14, tip: 'point' },
+  balance: { disc: 0.52, discH: 0.24, seg: 9, blades: 6, bladeKind: 'fin', bladeLen: 0.18, tip: 'point' },
+};
+
+interface Variant {
+  group: THREE.Group; // the whole beyblade body for this type
+  blur: THREE.Mesh; // translucent spin-blur halo (opacity driven by spin)
+}
+
+/** Per-top render bookkeeping (interpolation + spin + trail + per-type meshes). */
 interface TopRender {
   group: THREE.Group; // owns lean/squash/topple; juice flashes children
-  spinPivot: THREE.Group; // child that we spin around Y
-  // interpolation anchors (world x,z)
+  spinPivot: THREE.Group; // child that we spin around Y (holds all variants)
+  variants: Map<TopType, Variant>;
+  type: TopType | null; // currently-shown type
   prevX: number;
   prevZ: number;
   curX: number;
@@ -46,49 +76,130 @@ interface TopRender {
   trailPos: Float32Array;
 }
 
+// Build one fully-formed beyblade body for a given team colour + type.
+function makeVariant(color: number, type: TopType): Variant {
+  const v = TYPE_VIS[type];
+  const g = new THREE.Group();
+
+  const metal = new THREE.MeshStandardMaterial({
+    color,
+    flatShading: true,
+    metalness: 0.85,
+    roughness: 0.32,
+    emissive: color,
+    emissiveIntensity: 0.05,
+  });
+  const accent = new THREE.MeshStandardMaterial({
+    color: 0xe8edff,
+    flatShading: true,
+    metalness: 0.9,
+    roughness: 0.25,
+    emissive: 0x334466,
+    emissiveIntensity: 0.0,
+  });
+
+  const discMidY = FLOOR_Y + v.discH / 2;
+
+  // Forge Disc — the iconic wide faceted metallic weight ring.
+  const disc = new THREE.Mesh(
+    new THREE.CylinderGeometry(v.disc, v.disc * 0.95, v.discH, v.seg),
+    metal,
+  );
+  disc.position.y = discMidY;
+  g.add(disc);
+
+  // Energy Layer — a smaller cap stacked on the disc.
+  const elH = v.discH * 0.6;
+  const el = new THREE.Mesh(
+    new THREE.CylinderGeometry(v.disc * 0.62, v.disc * 0.72, elH, v.seg),
+    metal,
+  );
+  el.position.y = FLOOR_Y + v.discH + elH / 2;
+  g.add(el);
+
+  // Emblem / face cap (contrasting), with a team-colour centre dot.
+  const emH = 0.07;
+  const em = new THREE.Mesh(
+    new THREE.CylinderGeometry(v.disc * 0.42, v.disc * 0.5, emH, Math.min(v.seg, 12)),
+    accent,
+  );
+  em.position.y = FLOOR_Y + v.discH + elH + emH / 2;
+  g.add(em);
+  const dot = new THREE.Mesh(
+    new THREE.CylinderGeometry(v.disc * 0.18, v.disc * 0.18, emH * 1.3, 8),
+    metal,
+  );
+  dot.position.y = em.position.y + emH * 0.4;
+  g.add(dot);
+
+  // Performance Tip / Driver — the point it spins on.
+  let tip: THREE.Mesh;
+  if (v.tip === 'ball') {
+    tip = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), metal);
+    tip.position.y = FLOOR_Y - 0.04;
+  } else {
+    const r = v.tip === 'sharp' ? 0.07 : 0.12;
+    const h = v.tip === 'sharp' ? 0.46 : 0.3;
+    const tg = new THREE.ConeGeometry(r, h, 8);
+    tg.rotateX(Math.PI); // point downward
+    tip = new THREE.Mesh(tg, metal);
+    tip.position.y = FLOOR_Y - h / 2;
+  }
+  g.add(tip);
+
+  // Radial blades on the disc rim — the per-type personality.
+  for (let i = 0; i < v.blades; i++) {
+    const a = (i / v.blades) * Math.PI * 2;
+    let blade: THREE.Mesh;
+    let outR: number;
+    if (v.bladeKind === 'spike') {
+      const bg = new THREE.ConeGeometry(0.09, v.bladeLen, 4);
+      bg.rotateZ(-Math.PI / 2); // point along +x
+      blade = new THREE.Mesh(bg, metal);
+      outR = v.disc + v.bladeLen * 0.45;
+    } else if (v.bladeKind === 'block') {
+      blade = new THREE.Mesh(new THREE.BoxGeometry(v.bladeLen, v.discH * 0.95, 0.18), metal);
+      outR = v.disc + v.bladeLen * 0.3;
+    } else {
+      blade = new THREE.Mesh(new THREE.BoxGeometry(v.bladeLen, v.discH * 0.7, 0.06), accent);
+      outR = v.disc + v.bladeLen * 0.3;
+    }
+    blade.position.set(Math.cos(a) * outR, discMidY, Math.sin(a) * outR);
+    blade.rotation.y = -a;
+    g.add(blade);
+  }
+
+  // Spin-blur halo — a flat translucent ring that fades in with RPM so fast
+  // spin reads as an afterimage rather than discrete blades. No emissive (juice
+  // flash must not touch it).
+  const blur = new THREE.Mesh(
+    new THREE.TorusGeometry(v.disc * 1.04, v.disc * 0.16, 6, 28),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false }),
+  );
+  blur.rotation.x = Math.PI / 2;
+  blur.position.y = discMidY;
+  g.add(blur);
+
+  return { group: g, blur };
+}
+
+// A top is a group -> spinPivot -> all four type variants (only one visible).
 function makeTopMesh(color: number): {
   group: THREE.Group;
   spinPivot: THREE.Group;
+  variants: Map<TopType, Variant>;
 } {
   const group = new THREE.Group();
   const spinPivot = new THREE.Group();
   group.add(spinPivot);
-
-  const mat = new THREE.MeshStandardMaterial({
-    color,
-    flatShading: true,
-    metalness: 0.1,
-    roughness: 0.55,
-  });
-
-  // Low-poly spinning-top silhouette: wide upper cylinder + inverted cone tip.
-  const bodyGeo = new THREE.CylinderGeometry(
-    TOP_RADIUS,
-    TOP_RADIUS * 0.78,
-    TOP_HEIGHT * 0.45,
-    8,
-  );
-  const body = new THREE.Mesh(bodyGeo, mat);
-  body.position.y = TOP_HEIGHT * 0.55;
-
-  const tipGeo = new THREE.ConeGeometry(TOP_RADIUS * 0.78, TOP_HEIGHT * 0.55, 8);
-  tipGeo.rotateX(Math.PI); // point downward toward the bowl floor
-  const tip = new THREE.Mesh(tipGeo, mat);
-  tip.position.y = TOP_HEIGHT * 0.275;
-
-  // A flat accent crown so spin reads clearly.
-  const crownGeo = new THREE.ConeGeometry(TOP_RADIUS * 1.05, TOP_HEIGHT * 0.3, 8);
-  const crownMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    flatShading: true,
-    metalness: 0.2,
-    roughness: 0.4,
-  });
-  const crown = new THREE.Mesh(crownGeo, crownMat);
-  crown.position.y = TOP_HEIGHT * 0.92;
-
-  spinPivot.add(tip, body, crown);
-  return { group, spinPivot };
+  const variants = new Map<TopType, Variant>();
+  for (const t of TYPES) {
+    const variant = makeVariant(color, t);
+    variant.group.visible = t === 'balance'; // default; sync() corrects to real type
+    spinPivot.add(variant.group);
+    variants.set(t, variant);
+  }
+  return { group, spinPivot, variants };
 }
 
 function makeTrail(color: number): { line: THREE.Line; positions: Float32Array } {
@@ -207,7 +318,7 @@ export function createScene(
   const tops = new Map<TopId, TopRender>();
   for (const id of IDS) {
     const color = id === 'player' ? PLAYER_COLOR : ENEMY_COLOR;
-    const { group, spinPivot } = makeTopMesh(color);
+    const { group, spinPivot, variants } = makeTopMesh(color);
     scene.add(group);
 
     const { line, positions } = makeTrail(color);
@@ -216,6 +327,8 @@ export function createScene(
     tops.set(id, {
       group,
       spinPivot,
+      variants,
+      type: null,
       prevX: 0,
       prevZ: 0,
       curX: 0,
@@ -264,12 +377,25 @@ export function createScene(
     const dead = top.state === 'dead';
     const wobbling = top.state === 'wobbling';
 
+    // Swap to the variant matching this top's type (only changes between fights).
+    if (tr.type !== top.type) {
+      for (const [t, variant] of tr.variants) variant.group.visible = t === top.type;
+      tr.type = top.type;
+    }
+
     // Spin scales with remaining spin (0..maxSpin); dead tops stop spinning.
     const spinFrac = dead
       ? 0
       : Math.max(0.05, top.maxSpin > 0 ? top.spin / top.maxSpin : 0);
     tr.spinPhase += SPIN_SPEED * spinFrac * (1 / 60);
     tr.spinPivot.rotation.y = tr.spinPhase;
+
+    // Spin-blur halo: invisible at rest, fades in with RPM so fast spin reads.
+    const active = tr.variants.get(top.type);
+    if (active) {
+      const blurMat = active.blur.material as THREE.MeshBasicMaterial;
+      blurMat.opacity = dead ? 0 : Math.min(0.4, spinFrac * 0.45);
+    }
 
     tr.group.position.set(x, 0, z);
 
@@ -297,8 +423,8 @@ export function createScene(
     tr.group.visible = true;
     tr.group.position.y = wobbling ? -0.05 : 0;
 
-    // Motion trail: sample crown height; fade in only when moving fast.
-    pushTrail(tr, x, TOP_HEIGHT * 0.6, z);
+    // Motion trail: sample at disc height; fade in only when moving fast.
+    pushTrail(tr, x, FLOOR_Y + 0.2, z);
     const targetOpacity =
       speed > MOVE_TRAIL_THRESHOLD ? Math.min(0.6, speed * 0.12) : 0.0;
     const mat = tr.trail.material as THREE.LineBasicMaterial;
