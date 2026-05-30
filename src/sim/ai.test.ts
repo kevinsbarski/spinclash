@@ -61,7 +61,7 @@ describe('computeAiInput', () => {
     const self = topAt('enemy', 0, 0, { state: 'dead' });
     const opp = topAt('player', 1, 0);
     const input = computeAiInput(self, opp, TUNING.arenaRadius);
-    expect(input).toEqual({ move: { x: 0, y: 0 }, dash: false, shield: false });
+    expect(input).toEqual({ move: { x: 0, y: 0 }, dash: false, shield: false, special: false });
   });
 
   it('avoids self-ring-out: biases inward when near the rim', () => {

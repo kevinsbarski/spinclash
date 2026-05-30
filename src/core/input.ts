@@ -7,6 +7,7 @@ import type { InputState, Vec2 } from '../sim/types';
 export interface InputApi {
   getInput(): InputState;
   restartPressed(): boolean;
+  launchPressed(): boolean; // edge-triggered Space, used to lock the launch meter
   dispose(): void;
 }
 
@@ -17,20 +18,23 @@ const LEFT_KEYS = ['KeyA', 'ArrowLeft'];
 const RIGHT_KEYS = ['KeyD', 'ArrowRight'];
 const DASH_KEYS = ['Space'];
 const SHIELD_KEYS = ['ShiftLeft', 'ShiftRight'];
+const SPECIAL_KEYS = ['KeyE'];
 const RESTART_KEYS = ['KeyR'];
 
 export function createInput(): InputApi {
   // keydown/keyup flip these booleans ONLY — never compute movement here.
   const down = new Map<string, boolean>();
 
-  // Restart is edge-triggered: latched on keydown, consumed by restartPressed().
+  // Restart + launch-lock are edge-triggered: latched on keydown, consumed on read.
   let restartLatched = false;
+  let launchLatched = false;
 
   const isAny = (keys: readonly string[]): boolean => keys.some((k) => down.get(k) === true);
 
   const onKeyDown = (e: KeyboardEvent): void => {
     down.set(e.code, true);
     if (RESTART_KEYS.includes(e.code)) restartLatched = true;
+    if (DASH_KEYS.includes(e.code)) launchLatched = true;
   };
 
   const onKeyUp = (e: KeyboardEvent): void => {
@@ -69,12 +73,19 @@ export function createInput(): InputApi {
         move,
         dash: isAny(DASH_KEYS),
         shield: isAny(SHIELD_KEYS),
+        special: isAny(SPECIAL_KEYS),
       };
     },
 
     restartPressed(): boolean {
       const pressed = restartLatched;
       restartLatched = false;
+      return pressed;
+    },
+
+    launchPressed(): boolean {
+      const pressed = launchLatched;
+      launchLatched = false;
       return pressed;
     },
 

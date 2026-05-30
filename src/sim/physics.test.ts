@@ -16,6 +16,7 @@ function makeTop(over: Partial<Top> = {}): Top {
     dashCooldown: 0,
     shielding: false,
     angle: 0,
+    specialCharge: 0,
     ...over,
   };
 }

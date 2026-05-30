@@ -1,15 +1,25 @@
 // src/sim/match.ts  (PURE — no Three.js imports)
-import { TUNING, type GameState, type InputState, type SimEvent, type Top } from './types';
-import { createTop } from './top';
-import { updateTopState } from './top';
-import { applyBowlAndRingout, integrateMovement, resolveCollision } from './physics';
+import {
+  TUNING,
+  type GameState,
+  type InputState,
+  type MatchState,
+  type SimEvent,
+  type Top,
+  type TopType,
+} from './types';
+import { createTop, passiveDecayMul, updateTopState } from './top';
+import { applyBowlAndRingout, integrateMovement, resolveCollision, typeMultiplier } from './physics';
 import { computeAiInput } from './ai';
 
-export function createInitialState(): GameState {
+export function createInitialState(
+  playerType: TopType = 'balance',
+  enemyType: TopType = 'attack',
+): GameState {
   return {
     tops: [
-      createTop({ id: 'player', type: 'balance', pos: { x: -TUNING.arenaRadius * 0.4, y: 0 } }),
-      createTop({ id: 'enemy', type: 'attack', pos: { x: TUNING.arenaRadius * 0.4, y: 0 } }),
+      createTop({ id: 'player', type: playerType, pos: { x: -TUNING.arenaRadius * 0.4, y: 0 } }),
+      createTop({ id: 'enemy', type: enemyType, pos: { x: TUNING.arenaRadius * 0.4, y: 0 } }),
     ],
     arenaRadius: TUNING.arenaRadius,
     status: 'playing',
@@ -17,9 +27,8 @@ export function createInitialState(): GameState {
   };
 }
 
-// Try to launch a dash for `top` in direction `dir` (already a unit-ish vector).
-// Costs spin, sets a high velocity impulse, and starts the cooldown. Emits a 'dash'
-// event when it actually fires. No-op if on cooldown / not enough spin / dead.
+// Try to launch a dash for `top` in direction `dir`. Costs spin, sets a high
+// velocity impulse, starts the cooldown. Emits 'dash' when it fires; else null.
 function tryDash(top: Top, dir: { x: number; y: number }): SimEvent | null {
   if (top.state === 'dead') return null;
   if (top.dashCooldown > 0) return null;
@@ -28,16 +37,50 @@ function tryDash(top: Top, dir: { x: number; y: number }): SimEvent | null {
   const m = Math.hypot(dir.x, dir.y);
   if (m <= 1e-6) return null;
 
-  const ux = dir.x / m;
-  const uy = dir.y / m;
-  top.vel.x = ux * TUNING.dashImpulse;
-  top.vel.y = uy * TUNING.dashImpulse;
+  top.vel.x = (dir.x / m) * TUNING.dashImpulse;
+  top.vel.y = (dir.y / m) * TUNING.dashImpulse;
   top.spin = Math.max(0, top.spin - TUNING.dashSpinCost);
   top.dashCooldown = TUNING.dashCooldown;
   return { kind: 'dash', who: top.id };
 }
 
-// Advance one tick. Returns the events produced this tick and sets state.status.
+// The Spirit move: lunge toward the opponent and, if in range, deliver a big
+// type-scaled shockwave (knockback + spin damage). Consumes the caller's charge.
+export function triggerSpecial(self: Top, opponent: Top): SimEvent[] {
+  const events: SimEvent[] = [{ kind: 'special', who: self.id }];
+
+  const dx = opponent.pos.x - self.pos.x;
+  const dy = opponent.pos.y - self.pos.y;
+  const d = Math.hypot(dx, dy) || 1e-6;
+  const ux = dx / d;
+  const uy = dy / d;
+
+  // Lunge.
+  self.vel.x = ux * TUNING.specialLungeSpeed;
+  self.vel.y = uy * TUNING.specialLungeSpeed;
+
+  // Shockwave on a nearby, living opponent.
+  if (opponent.state !== 'dead' && d < TUNING.specialShockRadius) {
+    const kb = opponent.shielding
+      ? TUNING.specialKnockback * TUNING.shieldKnockbackMul
+      : TUNING.specialKnockback;
+    opponent.vel.x += (ux * kb) / opponent.mass;
+    opponent.vel.y += (uy * kb) / opponent.mass;
+
+    const shield = opponent.shielding ? TUNING.shieldDrainMul : 1;
+    const dmg = TUNING.specialSpinDamage * typeMultiplier(self.type, opponent.type) * shield;
+    opponent.spin = Math.max(0, opponent.spin - dmg);
+
+    events.push({
+      kind: 'impact',
+      strength: TUNING.specialLungeSpeed,
+      pos: { x: opponent.pos.x, y: opponent.pos.y },
+    });
+  }
+  return events;
+}
+
+// Advance one round tick. Returns events and sets state.status.
 export function step(state: GameState, playerInput: InputState, dt: number): SimEvent[] {
   const events: SimEvent[] = [];
   if (state.status !== 'playing') return events;
@@ -51,9 +94,9 @@ export function step(state: GameState, playerInput: InputState, dt: number): Sim
     [enemy, enemyInput],
   ];
 
-  // 1) shield state + dash impulses (dash overrides eased movement for this tick)
+  // 1) shield state + dash impulses
   for (const [top, input] of inputs) {
-    top.shielding = input.shield && top.state !== 'dead';
+    top.shielding = !!input.shield && top.state !== 'dead';
     if (input.dash) {
       const dir = lenSq(input.move) > 1e-6 ? input.move : facingFallback(top);
       const ev = tryDash(top, dir);
@@ -61,35 +104,46 @@ export function step(state: GameState, playerInput: InputState, dt: number): Sim
     }
   }
 
-  // 2) integrate movement (ease/friction/clamp + integrate + tick dashCooldown)
+  // 1b) Spirit move (consumes a full charge)
   for (const [top, input] of inputs) {
-    integrateMovement(top, input, dt);
+    if (input.special && top.specialCharge >= 1 && top.state !== 'dead') {
+      const opp = top.id === 'player' ? enemy : player;
+      events.push(...triggerSpecial(top, opp));
+      top.specialCharge = 0;
+    }
   }
 
-  // 3) bowl pull + ring-out detection
+  // 2) integrate movement
+  for (const [top, input] of inputs) integrateMovement(top, input, dt);
+
+  // 3) bowl pull + ring-out detection (lethal)
   for (const [top] of inputs) {
     const ev = applyBowlAndRingout(top, state.arenaRadius, dt);
     if (ev) {
       events.push(ev);
-      // ring-out is lethal: zero the spin so the state machine reports KO/death.
       top.spin = 0;
     }
   }
 
-  // 4) collision (single pair) — knockback + spin drain
+  // 4) collision (single pair) — knockback + spin drain, and charge both tops
   const hit = resolveCollision(player, enemy);
-  if (hit) events.push(hit);
+  if (hit && hit.kind === 'impact') {
+    events.push(hit);
+    const gain = TUNING.specialChargePerImpact * hit.strength;
+    player.specialCharge = Math.min(1, player.specialCharge + gain);
+    enemy.specialCharge = Math.min(1, enemy.specialCharge + gain);
+  }
 
-  // 5) passive spin decay (wobbling drains faster; shielding adds extra drain)
+  // 5) passive spin decay (per-type; wobbling + shielding drain faster)
   for (const [top] of inputs) {
     if (top.state === 'dead') continue;
-    let drain = TUNING.spinDecayPerSec;
+    let drain = TUNING.spinDecayPerSec * passiveDecayMul(top.type);
     if (top.state === 'wobbling') drain *= 2;
     if (top.shielding) drain *= 1.5;
     top.spin = Math.max(0, top.spin - drain * dt);
   }
 
-  // 6) state transitions (emit wobble/ko on entry)
+  // 6) state transitions
   for (const [top] of inputs) {
     const ev = updateTopState(top);
     if (ev) events.push(ev);
@@ -114,12 +168,124 @@ export function reset(state: GameState): void {
   state.elapsed = fresh.elapsed;
 }
 
+// ============================== MATCH LAYER ================================
+// Wraps the round sim with a launch minigame + best-of-N round scoring.
+
+export function createMatch(
+  playerType: TopType,
+  enemyType: TopType,
+  winsNeeded = 2,
+): MatchState {
+  return {
+    phase: 'launch',
+    round: 1,
+    score: { player: 0, enemy: 0 },
+    winsNeeded,
+    game: createInitialState(playerType, enemyType),
+    playerType,
+    enemyType,
+    launch: { power: 0, dir: 1, locked: { player: false, enemy: false }, t: 0 },
+    roundWinner: null,
+    matchWinner: null,
+    roundOverTimer: 0,
+  };
+}
+
+// Starting spin from launch power: poor launch ~0.7x, perfect ~1.15x (overcharge).
+function applyLaunch(top: Top, power: number): void {
+  const frac = TUNING.launchMinSpinFrac + TUNING.launchBonusFrac * clamp01(power);
+  top.spin = top.maxSpin * frac;
+}
+
+function stepLaunch(m: MatchState, lockPlayer: boolean, dt: number): SimEvent[] {
+  const L = m.launch;
+  L.t += dt;
+
+  // Triangle sweep 0..1.
+  L.power += L.dir * TUNING.launchSweepSpeed * dt;
+  if (L.power >= 1) {
+    L.power = 1;
+    L.dir = -1;
+  } else if (L.power <= 0) {
+    L.power = 0;
+    L.dir = 1;
+  }
+
+  const player = m.game.tops.find((t) => t.id === 'player')!;
+  const enemy = m.game.tops.find((t) => t.id === 'enemy')!;
+
+  // Enemy auto-locks near its target on the way up.
+  if (!L.locked.enemy && L.dir === 1 && L.power >= TUNING.enemyLaunchTarget) {
+    applyLaunch(enemy, L.power);
+    L.locked.enemy = true;
+  }
+
+  // Player locks on input, or auto-locks after a grace so the game never stalls.
+  if (!L.locked.player && (lockPlayer || L.t > 3)) {
+    applyLaunch(player, L.power);
+    L.locked.player = true;
+  }
+
+  if (L.locked.player && L.locked.enemy) m.phase = 'fighting';
+  return [];
+}
+
+export function nextRound(m: MatchState): void {
+  m.round += 1;
+  m.game = createInitialState(m.playerType, m.enemyType);
+  m.launch = { power: 0, dir: 1, locked: { player: false, enemy: false }, t: 0 };
+  m.roundWinner = null;
+  m.roundOverTimer = 0;
+  m.phase = 'launch';
+}
+
+// Master tick. `lockPlayer` is the edge-triggered launch lock (Space during launch).
+export function stepMatch(
+  m: MatchState,
+  playerInput: InputState,
+  lockPlayer: boolean,
+  dt: number,
+): SimEvent[] {
+  switch (m.phase) {
+    case 'launch':
+      return stepLaunch(m, lockPlayer, dt);
+
+    case 'fighting': {
+      const events = step(m.game, playerInput, dt);
+      if (m.game.status !== 'playing') {
+        const winner: Top['id'] = m.game.status === 'won' ? 'player' : 'enemy';
+        m.roundWinner = winner;
+        m.score[winner] += 1;
+        if (m.score[winner] >= m.winsNeeded) {
+          m.phase = 'matchOver';
+          m.matchWinner = winner;
+        } else {
+          m.phase = 'roundOver';
+          m.roundOverTimer = TUNING.roundOverSeconds;
+        }
+      }
+      return events;
+    }
+
+    case 'roundOver': {
+      m.roundOverTimer -= dt;
+      if (m.roundOverTimer <= 0) nextRound(m);
+      return [];
+    }
+
+    case 'matchOver':
+    default:
+      return [];
+  }
+}
+
 // --- helpers ---
 function lenSq(v: { x: number; y: number }): number {
   return v.x * v.x + v.y * v.y;
 }
-
-// When dashing with no move input, dash along current velocity, else along +x.
+function clamp01(x: number): number {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
 function facingFallback(top: Top): { x: number; y: number } {
   if (lenSq(top.vel) > 1e-6) return { x: top.vel.x, y: top.vel.y };
   return { x: 1, y: 0 };

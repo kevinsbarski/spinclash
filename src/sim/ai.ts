@@ -11,7 +11,7 @@ const SHIELD_RANGE = 1.4; // shield only at point-blank range
 
 export function computeAiInput(self: Top, opponent: Top, arenaRadius: number): InputState {
   if (self.state === 'dead' || opponent.state === 'dead') {
-    return { move: { x: 0, y: 0 }, dash: false, shield: false };
+    return { move: { x: 0, y: 0 }, dash: false, shield: false, special: false };
   }
 
   const toOppX = opponent.pos.x - self.pos.x;
@@ -25,7 +25,7 @@ export function computeAiInput(self: Top, opponent: Top, arenaRadius: number): I
       c > 1e-6
         ? { x: -self.pos.x / c, y: -self.pos.y / c }
         : { x: 0, y: 0 };
-    return { move, shield: dist < SHIELD_RANGE, dash: false };
+    return { move, shield: dist < SHIELD_RANGE, dash: false, special: false };
   }
 
   // Seek: normalized direction toward the opponent.
@@ -53,5 +53,8 @@ export function computeAiInput(self: Top, opponent: Top, arenaRadius: number): I
   // Shield when point-blank and not in a position to attack (defensive read).
   const shield = !canDash && dist < SHIELD_RANGE && self.spin < self.maxSpin * 0.5;
 
-  return { move, dash: canDash, shield };
+  // Unleash the Spirit move when charged and the opponent is within striking range.
+  const special = self.specialCharge >= 1 && dist < DASH_RANGE * 1.3;
+
+  return { move, dash: canDash, shield, special };
 }

@@ -1,68 +1,74 @@
-// src/main.ts  (Integration owns)
-// Wires: input -> match.step (AI is computed inside step) -> events -> juice.handle + sfx.handle ;
-// the loop's fixed step is scaled by juice.getTimeScale() so hit-stop/slow-mo affect the sim;
-// render = scene.sync(alpha) + juice.update(realDt) + scene.render() + hud.sync(state).
+// src/main.ts
+// Boots the game and drives the flow: type-select screen -> match (launch ->
+// fight -> round/match result). Wires input -> stepMatch -> events -> juice/sfx,
+// and renders scene + HUD. The loop applies the juice time scale itself, so the
+// dt handed to step() here is already scaled (no second multiply).
 import { createLoop } from './core/loop';
 import { createInput } from './core/input';
 import { createScene } from './render/scene';
 import { createJuice } from './render/juice';
 import { createSfx } from './render/sfx';
 import { createHud } from './ui/hud';
-import { createInitialState, reset, step } from './sim/match';
-import type { SimEvent } from './sim/types';
+import { createTypeSelect } from './ui/typeselect';
+import { createInitialState, createMatch, stepMatch } from './sim/match';
+import type { MatchState, SimEvent, TopType } from './sim/types';
+
+const ALL_TYPES: TopType[] = ['attack', 'defense', 'stamina', 'balance'];
+function chooseEnemyType(): TopType {
+  return ALL_TYPES[Math.floor(Math.random() * ALL_TYPES.length)];
+}
 
 function main(): void {
   const canvas = document.getElementById('app') as HTMLCanvasElement | null;
   if (!canvas) return;
 
-  const state = createInitialState();
-  const scene = createScene(canvas, state.arenaRadius);
+  // Idle arena rendered behind the type-select screen.
+  const preview = createInitialState();
+  const scene = createScene(canvas, preview.arenaRadius);
   const juice = createJuice(scene);
   const sfx = createSfx();
   const input = createInput();
   const hud = createHud();
 
-  const dt = 1 / 60; // fixed simulation timestep (60Hz)
+  let match: MatchState | null = null;
 
-  // Real wall-clock seconds elapsed for the frame currently being rendered.
-  // The juice layer ticks its own timers (hit-stop / shake / sparks) on REAL
-  // time so the visuals keep animating even while the sim is frozen.
+  const select = createTypeSelect((playerType) => {
+    match = createMatch(playerType, chooseEnemyType(), 2); // best of 3
+    input.launchPressed(); // clear any stale Space latch from the menu
+  });
+  select.show();
+
+  const dt = 1 / 60;
   let realDt = dt;
 
   const loop = createLoop({
     dt,
     getTimeScale: () => juice.getTimeScale(),
-    step: (fixedDt: number): void => {
-      // Instant restart: R resets the match at any time (spec: instant R restart).
-      if (input.restartPressed()) {
-        reset(state);
+    // scaledDt is already multiplied by the time scale inside the loop.
+    step: (scaledDt: number): void => {
+      const m = match;
+      if (!m) return; // on the select screen — sim paused
+
+      if (m.phase === 'matchOver' && input.restartPressed()) {
+        match = null;
+        select.show();
+        return;
       }
 
-      // Scale the simulation step by the juice time scale.
-      //  - timeScale === 1  -> normal speed
-      //  - 0 < timeScale < 1 -> slow-mo (KO)
-      //  - timeScale === 0   -> hit-stop: sim advances by 0 (paused) but the
-      //    fixed-timestep loop keeps running and rendering every frame.
-      const simDt = fixedDt * juice.getTimeScale();
-
-      // The match orchestrator reads player input and computes enemy AI input
-      // internally (computeAiInput), so we only feed it the player's input.
       const playerInput = input.getInput();
-      const events: SimEvent[] = step(state, playerInput, simDt);
-
-      // Fan the sim events out to the presentation layers.
+      const lock = input.launchPressed();
+      const events: SimEvent[] = stepMatch(m, playerInput, lock, scaledDt);
       juice.handle(events);
       sfx.handle(events);
     },
     render: (alpha: number): void => {
-      scene.sync(state, alpha);
-      juice.update(realDt); // real-time juice tick (shake/sparks/hit-stop timers)
+      scene.sync(match ? match.game : preview, alpha);
+      juice.update(realDt);
       scene.render();
-      hud.sync(state);
+      hud.sync(match);
     },
   });
 
-  // Track real frame time for juice.update(); rAF timestamps are in ms.
   let lastFrame = performance.now();
   const rafTick = (now: number): void => {
     realDt = Math.min(0.25, (now - lastFrame) / 1000) || dt;
@@ -71,9 +77,7 @@ function main(): void {
   };
   requestAnimationFrame(rafTick);
 
-  // Keep the renderer matched to the window/canvas size.
   window.addEventListener('resize', () => scene.resize());
-
   loop.start();
 }
 

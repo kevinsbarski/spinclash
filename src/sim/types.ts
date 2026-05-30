@@ -4,7 +4,7 @@
 
 export type Vec2 = { x: number; y: number };
 
-export type TopType = 'attack' | 'defense' | 'balance';
+export type TopType = 'attack' | 'defense' | 'stamina' | 'balance';
 
 export type TopState = 'spinning' | 'wobbling' | 'dead';
 
@@ -21,12 +21,14 @@ export interface Top {
   dashCooldown: number;   // seconds remaining
   shielding: boolean;
   angle: number;          // visual spin angle (radians)
+  specialCharge: number;  // 0..1 — fills from combat; at 1 the Spirit move is ready
 }
 
 export interface InputState {
   move: Vec2;          // normalized direction, magnitude 0..1
   dash: boolean;
   shield: boolean;
+  special?: boolean;   // release the Spirit move when charged
 }
 
 export type SimEvent =
@@ -34,7 +36,8 @@ export type SimEvent =
   | { kind: 'dash'; who: Top['id'] }
   | { kind: 'wobble'; who: Top['id'] }
   | { kind: 'ringout'; who: Top['id'] }
-  | { kind: 'ko'; who: Top['id'] };
+  | { kind: 'ko'; who: Top['id'] }
+  | { kind: 'special'; who: Top['id'] };
 
 export interface GameState {
   tops: Top[];                 // [player, enemy]
@@ -62,4 +65,38 @@ export const TUNING = {
   shieldKnockbackMul: 0.6,
   wobbleThreshold: 25,
   ringoutGrace: 0.25,
+  // --- Phase 2 ---
+  specialChargePerImpact: 0.05, // special charge (0..1) gained per unit impact, per top
+  specialLungeSpeed: 16,
+  specialShockRadius: 2.6,
+  specialKnockback: 15,
+  specialSpinDamage: 20,
+  launchMinSpinFrac: 0.7,       // starting spin fraction at a poor launch
+  launchBonusFrac: 0.45,        // extra fraction from a perfect launch (=> up to 1.15x overcharge)
+  launchSweepSpeed: 1.3,        // launch power units per second (triangle 0..1)
+  enemyLaunchTarget: 0.85,      // AI locks its launch around here
+  roundOverSeconds: 1.8,        // auto-advance delay between rounds
 } as const;
+
+export type MatchPhase = 'launch' | 'fighting' | 'roundOver' | 'matchOver';
+
+export interface LaunchState {
+  power: number;                 // 0..1 sweeping bar
+  dir: 1 | -1;                   // sweep direction
+  locked: { player: boolean; enemy: boolean };
+  t: number;                     // seconds elapsed in the launch phase (auto-lock failsafe)
+}
+
+export interface MatchState {
+  phase: MatchPhase;
+  round: number;                 // 1-based
+  score: { player: number; enemy: number };
+  winsNeeded: number;            // 2 = best of 3
+  game: GameState;
+  playerType: TopType;
+  enemyType: TopType;
+  launch: LaunchState;
+  roundWinner: Top['id'] | null;
+  matchWinner: Top['id'] | null;
+  roundOverTimer: number;        // counts down during 'roundOver'
+}

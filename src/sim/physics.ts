@@ -6,13 +6,20 @@ function len(v: { x: number; y: number }): number {
   return Math.hypot(v.x, v.y);
 }
 
-// Attacker -> defender spin-drain multiplier. Mirrors the spec's typeMatrix but
-// expressed over the real TopType union ('attack' | 'defense' | 'balance').
+// Attacker -> defender spin-drain multiplier (soft triangle, ~1.35x edge):
+//   ATTACK > STAMINA > DEFENSE > ATTACK ;  BALANCE is neutral both ways.
+const STRONG = 1.35;
+const WEAK = 0.78;
 const TYPE_MATRIX: Record<TopType, Record<TopType, number>> = {
-  attack: { attack: 1.0, defense: 0.8, balance: 1.2 },
-  defense: { attack: 1.3, defense: 1.0, balance: 1.1 },
-  balance: { attack: 1.0, defense: 1.0, balance: 1.0 },
+  attack: { attack: 1.0, defense: WEAK, stamina: STRONG, balance: 1.0 },
+  defense: { attack: STRONG, defense: 1.0, stamina: WEAK, balance: 1.0 },
+  stamina: { attack: WEAK, defense: STRONG, stamina: 1.0, balance: 1.0 },
+  balance: { attack: 1.0, defense: 1.0, stamina: 1.0, balance: 1.0 },
 };
+
+export function typeMultiplier(attacker: TopType, defender: TopType): number {
+  return TYPE_MATRIX[attacker][defender];
+}
 
 // Movement: ease velocity toward target = moveDir * maxSpeed, apply friction when
 // idle, then integrate position. Dash is an active impulse handled in match (vel is

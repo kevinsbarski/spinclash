@@ -137,6 +137,11 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
       } else if (e.kind === 'ko') {
         koTimer = KO_SLOWMO_SECONDS;
         trauma = Math.min(1, trauma + TRAUMA_KO);
+      } else if (e.kind === 'special') {
+        // Spirit move: punchy trauma + flash the caster (the accompanying 'impact'
+        // event, if the shockwave connects, handles sparks/hit-stop on the target).
+        trauma = Math.min(1, trauma + 0.55);
+        flashTop(sceneApi.meshFor(e.who) as THREE.Object3D | null);
       }
     }
   }

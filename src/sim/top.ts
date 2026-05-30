@@ -8,12 +8,20 @@ export interface TopInit {
 }
 
 // Per-type modifiers (soft, balance is the neutral baseline).
-// ATTACK: lighter + faster spin loss but hits harder; DEFENSE: heavier + tanky.
-const TYPE_MODS: Record<TopType, { mass: number; maxSpin: number }> = {
-  attack: { mass: 0.85, maxSpin: 0.9 },
-  defense: { mass: 1.25, maxSpin: 1.1 },
-  balance: { mass: 1.0, maxSpin: 1.0 },
+//  ATTACK : lighter + faster spin loss but hits harder.
+//  DEFENSE: heavier + tanky, drains at a normal rate.
+//  STAMINA: normal weight, biggest tank, drains the slowest (outlasts).
+const TYPE_MODS: Record<TopType, { mass: number; maxSpin: number; decay: number }> = {
+  attack: { mass: 0.85, maxSpin: 0.9, decay: 1.3 },
+  defense: { mass: 1.25, maxSpin: 1.1, decay: 1.0 },
+  stamina: { mass: 1.0, maxSpin: 1.15, decay: 0.65 },
+  balance: { mass: 1.0, maxSpin: 1.0, decay: 1.0 },
 };
+
+// Passive spin-decay multiplier per type (stamina lasts longest). Used by match.
+export function passiveDecayMul(type: TopType): number {
+  return TYPE_MODS[type].decay;
+}
 
 export function createTop(init: TopInit): Top {
   const mods = TYPE_MODS[init.type];
@@ -31,6 +39,7 @@ export function createTop(init: TopInit): Top {
     dashCooldown: 0,
     shielding: false,
     angle: 0,
+    specialCharge: 0,
   };
 }
 
