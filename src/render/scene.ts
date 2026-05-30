@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { GameState, Top, TopType } from '../sim/types';
-import { PARTS, stockBuild, type Build, type PartVisual } from '../sim/parts';
+import type { GameState, SimEvent, Top, TopType } from '../sim/types';
+import { PARTS, SPIRITS, stockBuild, type Build, type PartVisual, type SpiritDef } from '../sim/parts';
 
 type TopId = 'player' | 'enemy';
 
@@ -15,6 +15,7 @@ export interface SceneApi {
   sync(state: GameState, alpha: number): void;
   meshFor(id: TopId): any;
   setBuild(id: TopId, build: Build): void; // re-assemble a top's 3 parts
+  notify(events: SimEvent[]): void; // erupt the spirit avatar on 'special'
   resize(): void;
 }
 
@@ -330,12 +331,20 @@ export function createScene(
     const { line, positions } = makeTrail(color);
     scene.add(line);
 
+    const spiritType = spiritTypeOf(initBuild);
+    const spirit = makeSpiritMesh(SPIRITS[spiritType]);
+    group.add(spirit); // sibling of spinPivot → follows position, does NOT spin
+
     tops.set(id, {
       group,
       spinPivot,
       color,
       assembled,
       buildKey: buildKeyOf(initBuild),
+      spirit,
+      spiritType,
+      spiritTimer: 0,
+      spiritCharge: 1,
       prevX: 0,
       prevZ: 0,
       curX: 0,
@@ -355,6 +364,28 @@ export function createScene(
     tr.assembled = assembleBuild(tr.color, build);
     tr.spinPivot.add(tr.assembled.group);
     tr.buildKey = key;
+    // Rebuild the spirit avatar if the crest's type changed.
+    const st = spiritTypeOf(build);
+    if (st !== tr.spiritType) {
+      tr.group.remove(tr.spirit);
+      disposeObject(tr.spirit);
+      tr.spirit = makeSpiritMesh(SPIRITS[st]);
+      tr.group.add(tr.spirit);
+      tr.spiritType = st;
+    }
+  }
+
+  // Erupt the spirit avatar for whoever fired the special this tick.
+  function notify(events: SimEvent[]): void {
+    for (const e of events) {
+      if (e.kind === 'special') {
+        const tr = tops.get(e.who);
+        if (tr) {
+          tr.spiritTimer = SPIRIT_DURATION;
+          tr.spiritCharge = e.charge;
+        }
+      }
+    }
   }
 
   function setBuild(id: TopId, build: Build): void {
@@ -417,6 +448,25 @@ export function createScene(
     const blurMat = tr.assembled.blur.material as THREE.MeshBasicMaterial;
     blurMat.opacity = dead ? 0 : Math.min(0.4, spinFrac * 0.45);
 
+    // Spirit avatar: erupt up (0→peak) with opacity rise, hold, then recede.
+    if (tr.spiritTimer > 0) {
+      tr.spiritTimer = Math.max(0, tr.spiritTimer - 1 / 60);
+      const p = 1 - tr.spiritTimer / SPIRIT_DURATION; // 0..1 over the move
+      // rise fast (0..0.35), hold (0.35..0.7), recede (0.7..1)
+      const env = p < 0.35 ? p / 0.35 : p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
+      const scale = (0.7 + 0.5 * tr.spiritCharge) * (0.4 + 0.6 * env);
+      tr.spirit.visible = true;
+      tr.spirit.position.y = 0.6 + SPIRIT_PEAK * env;
+      tr.spirit.scale.setScalar(scale);
+      tr.spirit.rotation.y = tr.spinPhase * 0.12; // slow majestic turn
+      tr.spirit.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+        if (m && 'opacity' in m) m.opacity = 0.45 * env;
+      });
+    } else if (tr.spirit.visible) {
+      tr.spirit.visible = false;
+    }
+
     tr.group.position.set(x, 0, z);
 
     // Visual lean: tilt in the velocity (facing) direction; wobble when WOBBLING.
@@ -470,5 +520,5 @@ export function createScene(
     setCanvasSize();
   }
 
-  return { camera, scene, renderer, render, sync, meshFor, setBuild, resize };
+  return { camera, scene, renderer, render, sync, meshFor, setBuild, notify, resize };
 }

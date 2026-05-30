@@ -40,6 +40,7 @@ function main(): void {
   const select = createTypeSelect((playerType) => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff; // vary runs without Math.random in sim
     run = createRun(playerType, seed);
+    scene.setBuild('player', run.build); // assemble the chosen 3-part body + spirit
     input.launchPressed(); // clear any stale Space latch from the menu
   });
   select.show();
@@ -78,6 +79,7 @@ function main(): void {
       const events: SimEvent[] = stepRun(r, playerInput, lock, scaledDt);
       juice.handle(events);
       sfx.handle(events);
+      scene.notify(events); // erupt the spirit avatar on 'special'
     },
     render: (alpha: number): void => {
       scene.sync(run ? run.game : preview, alpha);
