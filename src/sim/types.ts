@@ -31,6 +31,10 @@ export interface Top {
   // --- Parts modifiers (deltas applied over the per-type base; neutral = 1) ---
   ringoutRisk: number;    // >1 = weaker centering (Tip drifts toward rim); default 1
   partDecayMul: number;   // multiplies passive decay on top of the type's base; default 1
+  // --- collision engagement grace (front-loaded drain) ---
+  contactTimer: number;   // seconds of "still engaged with the last opponent" grace
+                          // remaining; >0 means contact this tick is a GRIND (reduced
+                          // drain), 0 means the next hit is FRESH (full drain). default 0
 }
 
 export interface InputState {
@@ -41,7 +45,7 @@ export interface InputState {
 }
 
 export type SimEvent =
-  | { kind: 'impact'; strength: number; pos: Vec2; defender: Top['id'] }
+  | { kind: 'impact'; strength: number; pos: Vec2; defender: Top['id']; fresh?: boolean; bounce?: boolean }
   | { kind: 'dash'; who: Top['id'] }
   | { kind: 'wobble'; who: Top['id'] }
   | { kind: 'ringout'; who: Top['id'] }
@@ -71,6 +75,17 @@ export const TUNING = {
   knockbackScale: 1.0,
   restitution: 0.8,             // collision bounciness 0..1 (was hardcoded in physics)
   spinDrainScale: 0.13,         // softer per-hit chip (~0.8% normal / ~2% hard of the 140 pool); was 0.22/0.6
+  // --- front-loaded collision drain (the FIRST clash hurts; grinding is gentle) ---
+  contactGraceSeconds: 0.45,    // after a hit the pair stays "engaged" this long; contact
+                                // within the window is a grind. Re-hitting after a >0.45s
+                                // separation counts as a fresh slam again.
+  grindDrainMul: 0.12,          // sustained-contact ticks drain only 12% of the fresh rate
+  // --- overwhelming-attack bounce (a strong hit knocks the weak top back) ---
+  bounceAdvantage: 1.3,         // fresh-hit advantage (typeMatrix x dealMul x defender.takeMul)
+                                // at/above this triggers the knockback bounce
+  bounceScale: 0.9,             // bonus separation impulse = (advantage-1) * impact * this
+  bounceMaxSpeed: 5,            // clamp on the defender's bonus separation speed (< maxSpeed 7,
+                                // and recoverable by bowlPull so it can't trivially ring-out)
   shieldDrainMul: 0.45,
   shieldKnockbackMul: 0.6,
   wobbleThreshold: 35,          // keep the wobble band at 25% of the new 140 pool (was 25 of 100)

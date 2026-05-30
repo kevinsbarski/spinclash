@@ -154,8 +154,10 @@ export function step(
     }
   }
 
-  // 4) collision (single pair) — knockback + spin drain, and charge both tops
-  const hit = resolveCollision(player, enemy);
+  // 4) collision (single pair) — knockback + spin drain, and charge both tops.
+  // Only FRESH clashes return an event (grind ticks chip spin silently), so charge
+  // and juice fire per real hit, not every frame two tops are ground together.
+  const hit = resolveCollision(player, enemy, dt);
   if (hit && hit.kind === 'impact') {
     events.push(hit);
     const gain = TUNING.specialChargePerImpact * hit.strength;

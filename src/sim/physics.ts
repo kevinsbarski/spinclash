@@ -86,20 +86,41 @@ export function applyBowlAndRingout(top: Top, arenaRadius: number, dt = 1 / 60):
   return null;
 }
 
+// Bleed the per-pair engagement grace for one top (used on ticks where the pair is
+// NOT in fresh, closing contact). Once it reaches 0 the next clash counts as FRESH.
+function decayContact(t: Top, dt: number): void {
+  t.contactTimer = Math.max(0, t.contactTimer - dt);
+}
+
+// Attacker's effective damage advantage over the defender this hit: the type-matrix
+// edge folded with the attacker's output boon and the defender's intake fragility.
+// >= TUNING.bounceAdvantage means an "overwhelming" hit that knocks the loser back.
+function advantage(attacker: Top, defender: Top): number {
+  return TYPE_MATRIX[attacker.type][defender.type] * attacker.dealMul * defender.takeMul;
+}
+
 // Collision: two channels.
 //  (1) knockback — elastic-ish impulse along the contact normal (conserves momentum).
-//  (2) spin drain — defender (the one being pushed away) loses spin scaled by the
-//      impact closing speed, the type matrix, and a shield reduction.
-// Returns an 'impact' event (strength = closing speed) or null when not overlapping
-// / separating.
-export function resolveCollision(a: Top, b: Top): SimEvent | null {
+//  (2) spin drain — FRONT-LOADED: the first clash of an engagement drains at full
+//      rate; while the two stay ground together it drains only TUNING.grindDrainMul
+//      of that (and emits no impact event), so sustained contact bleeds slowly. A
+//      pair that separates for > contactGraceSeconds re-arms a fresh full hit.
+//  (3) bounce — on a FRESH hit where the attacker overwhelms the defender (type/stat
+//      advantage >= bounceAdvantage), the loser gets a bounded extra shove away.
+// Returns an 'impact' event (strength = closing speed) only on a FRESH clash; returns
+// null when not overlapping, separating, or merely grinding.
+export function resolveCollision(a: Top, b: Top, dt = 1 / 60): SimEvent | null {
   if (a.state === 'dead' || b.state === 'dead') return null;
 
   const dx = b.pos.x - a.pos.x;
   const dy = b.pos.y - a.pos.y;
   const dist = Math.hypot(dx, dy);
   const minDist = a.radius + b.radius;
-  if (dist >= minDist || dist <= 1e-6) return null;
+  if (dist >= minDist || dist <= 1e-6) {
+    decayContact(a, dt);
+    decayContact(b, dt);
+    return null;
+  }
 
   // contact normal points from A to B
   const nx = dx / dist;
@@ -121,8 +142,19 @@ export function resolveCollision(a: Top, b: Top): SimEvent | null {
   b.pos.y += ny * corr * invB;
 
   // separating already -> no impulse / no drain, but they were overlapping so we
-  // still corrected position above.
-  if (vAN > 0) return null;
+  // still corrected position above. The engagement grace bleeds while apart.
+  if (vAN > 0) {
+    decayContact(a, dt);
+    decayContact(b, dt);
+    return null;
+  }
+
+  // A closing contact this tick. Is it a FRESH slam (grace expired) or a GRIND
+  // (still inside the engagement window from a recent hit)?
+  const fresh = a.contactTimer <= 1e-9;
+  // (Re)arm the engagement window for both — single pair, kept in lockstep.
+  a.contactTimer = TUNING.contactGraceSeconds;
+  b.contactTimer = TUNING.contactGraceSeconds;
 
   // shield reduces the knockback the shielder receives -> use per-top knockback mult
   const e = TUNING.restitution; // bounciness (live-tunable)
@@ -137,15 +169,29 @@ export function resolveCollision(a: Top, b: Top): SimEvent | null {
   b.vel.x += j * nx * invB * bKb;
   b.vel.y += j * ny * invB * bKb;
 
-  // --- spin drain channel ---
+  // --- spin drain channel (front-loaded) ---
   const impact = Math.abs(vAN);
-  // Each top damages the OTHER (attacker -> defender). The defender's loss scales
-  // by typeMatrix[attacker][defender] and is reduced if the defender shields.
-  const bLoss = applyDrain(a, b, impact); // a attacks b
-  const aLoss = applyDrain(b, a, impact); // b attacks a
-  // The "defender" for feedback = the top that lost the most spin (got hit harder),
-  // so juice flashes only the struck top, not both.
+  const drainMul = fresh ? 1 : TUNING.grindDrainMul;
+  const bLoss = applyDrain(a, b, impact, drainMul); // a attacks b
+  const aLoss = applyDrain(b, a, impact, drainMul); // b attacks a
+  // The "defender" for feedback = the top that lost the most spin (got hit harder).
   const defender: Top['id'] = bLoss >= aLoss ? b.id : a.id;
+
+  // --- bounce channel (fresh, overwhelming hits only) ---
+  let bounce = false;
+  if (fresh) {
+    const advAB = advantage(a, b); // a overwhelming b
+    const advBA = advantage(b, a); // b overwhelming a
+    if (advAB >= TUNING.bounceAdvantage && advAB >= advBA) {
+      bounce = applyBounce(b, nx, ny, advAB, impact); // shove B away (+n)
+    } else if (advBA >= TUNING.bounceAdvantage) {
+      bounce = applyBounce(a, -nx, -ny, advBA, impact); // shove A away (-n)
+    }
+  }
+
+  // Grind ticks still chip spin (so matches converge) but stay SILENT: no impact
+  // event => no juice spark and no special-charge accrual every frame.
+  if (!fresh) return null;
 
   // Contact point sits on the line between the two tops (A's surface toward B).
   const at: { x: number; y: number } = {
@@ -153,15 +199,29 @@ export function resolveCollision(a: Top, b: Top): SimEvent | null {
     y: a.pos.y + ny * a.radius,
   };
 
-  return { kind: 'impact', strength: impact, pos: at, defender };
+  return { kind: 'impact', strength: impact, pos: at, defender, fresh: true, bounce };
+}
+
+// Push the out-classed top away along (dx,dy) with a bounded bonus separation speed
+// (capped well below maxSpeed and recoverable by bowlPull, so it can't ring-out
+// cheaply). Reduced if that top is shielding. Returns true if a bounce was applied.
+function applyBounce(loser: Top, dirX: number, dirY: number, adv: number, impact: number): boolean {
+  const shield = loser.shielding ? TUNING.shieldKnockbackMul : 1;
+  const bonus = Math.min((adv - 1) * impact * TUNING.bounceScale * shield, TUNING.bounceMaxSpeed);
+  if (bonus <= 1e-6) return false;
+  loser.vel.x += dirX * bonus;
+  loser.vel.y += dirY * bonus;
+  return true;
 }
 
 // Returns the spin actually lost by the defender (for picking who got hit harder).
-function applyDrain(attacker: Top, defender: Top, impact: number): number {
+function applyDrain(attacker: Top, defender: Top, impact: number, drainMul: number): number {
   const mult = TYPE_MATRIX[attacker.type][defender.type];
   const shield = defender.shielding ? TUNING.shieldDrainMul : 1;
   // Boon modifiers: attacker's dealMul scales output, defender's takeMul scales intake.
-  const loss = TUNING.spinDrainScale * impact * mult * shield * attacker.dealMul * defender.takeMul;
+  // drainMul front-loads the engagement: 1 on a fresh slam, grindDrainMul while ground together.
+  const loss =
+    TUNING.spinDrainScale * impact * mult * shield * attacker.dealMul * defender.takeMul * drainMul;
   defender.spin = Math.max(0, defender.spin - loss);
   // Lifesteal: attacker recovers a fraction of the spin it drained (capped at maxSpin).
   if (attacker.lifesteal > 0) {

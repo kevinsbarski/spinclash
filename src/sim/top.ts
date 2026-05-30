@@ -47,6 +47,7 @@ export function createTop(init: TopInit): Top {
     dashCdMul: 1,
     ringoutRisk: 1,
     partDecayMul: 1,
+    contactTimer: 0,
   };
 }
 

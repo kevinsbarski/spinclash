@@ -24,6 +24,7 @@ function makeTop(over: Partial<Top> = {}): Top {
     dashCdMul: 1,
     ringoutRisk: 1,
     partDecayMul: 1,
+    contactTimer: 0,
     ...over,
   };
 }
