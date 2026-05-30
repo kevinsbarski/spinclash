@@ -65,7 +65,7 @@ function resolveBuildVisual(build: Build): ResolvedVisual {
     (tip[k] ?? core[k] ?? crest[k] ?? fallback) as NonNullable<PartVisual[K]>;
   return {
     disc: pick('disc', 0.5),
-    discH: pick('discH', 0.24),
+    discH: pick('discH', 0.34),
     seg: pick('seg', 10),
     blades: pick('blades', 6),
     bladeKind: pick('bladeKind', 'fin'),
@@ -626,7 +626,7 @@ export function createScene(
       const env = p < 0.35 ? p / 0.35 : p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
       const scale = (0.7 + 0.5 * tr.spiritCharge) * (0.4 + 0.6 * env);
       tr.spirit.visible = true;
-      tr.spirit.position.y = 0.6 + SPIRIT_PEAK * env;
+      tr.spirit.position.y = 1.0 + SPIRIT_PEAK * env;
       tr.spirit.scale.setScalar(scale);
       tr.spirit.rotation.y = tr.spinPhase * 0.12; // slow majestic turn
       tr.spirit.traverse((o) => {
