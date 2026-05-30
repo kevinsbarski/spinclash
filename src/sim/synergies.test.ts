@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createTop } from './top';
 import { applyParts, stockBuild } from './parts';
-import { activeSynergies, applySynergies, SYNERGIES } from './synergies';
+import { activeSynergies, SYNERGIES } from './synergies';
 
 describe('synergy gating', () => {
   it('a stock build activates ZERO synergies (regression guard)', () => {
