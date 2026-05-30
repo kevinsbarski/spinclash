@@ -285,12 +285,15 @@ function buildArena(scene: THREE.Scene, arenaRadius: number): void {
 }
 
 function buildLights(scene: THREE.Scene): void {
-  // Minimal lighting: ONE soft sky/ground fill + ONE gentle directional key.
-  // Total budget ~0.9 (was ~2.45 across 4 lights) — dark/moody but readable.
-  const hemi = new THREE.HemisphereLight(0x8095c0, 0x141420, 0.35);
-  scene.add(hemi);
+  // Lighting effect is intentionally ALMOST INVISIBLE: a flat even ambient does
+  // nearly all the work (no direction, no highlight, no gradient), so tops read
+  // as flat solid colour. A whisper of directional (0.08) gives the faintest hint
+  // of form — you can barely tell it's there. Colour mostly comes from the
+  // materials' base + emissive tint, not from light.
+  const ambient = new THREE.AmbientLight(0xffffff, 0.62);
+  scene.add(ambient);
 
-  const key = new THREE.DirectionalLight(0xfff4e0, 0.55);
+  const key = new THREE.DirectionalLight(0xffffff, 0.08);
   key.position.set(6, 12, 6);
   scene.add(key);
 }
