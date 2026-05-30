@@ -1,8 +1,9 @@
 // src/main.ts
-// Boots the game and drives the flow: type-select screen -> match (launch ->
-// fight -> round/match result). Wires input -> stepMatch -> events -> juice/sfx,
-// and renders scene + HUD. The loop applies the juice time scale itself, so the
-// dt handed to step() here is already scaled (no second multiply).
+// Boots the game and drives the flow: type-select -> run (launch -> fight ->
+// choose boon -> next/harder fight, until you lose). Wires input -> stepRun ->
+// events -> juice/sfx, and renders scene + HUD + the boon-pick overlay.
+// The loop applies the juice time scale, so the dt passed to stepRun is already
+// scaled (no second multiply).
 import { createLoop } from './core/loop';
 import { createInput } from './core/input';
 import { createScene } from './render/scene';
@@ -10,19 +11,16 @@ import { createJuice } from './render/juice';
 import { createSfx } from './render/sfx';
 import { createHud } from './ui/hud';
 import { createTypeSelect } from './ui/typeselect';
-import { createInitialState, createMatch, stepMatch } from './sim/match';
-import type { MatchState, SimEvent, TopType } from './sim/types';
-
-const ALL_TYPES: TopType[] = ['attack', 'defense', 'stamina', 'balance'];
-function chooseEnemyType(): TopType {
-  return ALL_TYPES[Math.floor(Math.random() * ALL_TYPES.length)];
-}
+import { createBoonPick } from './ui/boonpick';
+import { createInitialState } from './sim/match';
+import { createRun, stepRun, chooseBoon, type RunState } from './sim/run';
+import type { SimEvent } from './sim/types';
 
 function main(): void {
   const canvas = document.getElementById('app') as HTMLCanvasElement | null;
   if (!canvas) return;
 
-  // Idle arena rendered behind the type-select screen.
+  // Idle arena rendered behind the menus.
   const preview = createInitialState();
   const scene = createScene(canvas, preview.arenaRadius);
   const juice = createJuice(scene);
@@ -30,42 +28,60 @@ function main(): void {
   const input = createInput();
   const hud = createHud();
 
-  let match: MatchState | null = null;
+  let run: RunState | null = null;
+  let seed = 1;
+
+  const boonPick = createBoonPick((index) => {
+    if (run) chooseBoon(run, index);
+  });
 
   const select = createTypeSelect((playerType) => {
-    match = createMatch(playerType, chooseEnemyType(), 2); // best of 3
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff; // vary runs without Math.random in sim
+    run = createRun(playerType, seed);
     input.launchPressed(); // clear any stale Space latch from the menu
   });
   select.show();
 
   const dt = 1 / 60;
   let realDt = dt;
+  let offering = false; // whether the boon overlay is currently shown
 
   const loop = createLoop({
     dt,
     getTimeScale: () => juice.getTimeScale(),
-    // scaledDt is already multiplied by the time scale inside the loop.
     step: (scaledDt: number): void => {
-      const m = match;
-      if (!m) return; // on the select screen — sim paused
+      const r = run;
+      if (!r) return; // on the select screen — sim paused
 
-      if (m.phase === 'matchOver' && input.restartPressed()) {
-        match = null;
+      // New run after a game over.
+      if (r.phase === 'gameover' && input.restartPressed()) {
+        run = null;
+        offering = false;
         select.show();
         return;
       }
 
+      // Surface / dismiss the boon overlay as the run enters/leaves 'choosing'.
+      if (r.phase === 'choosing' && !offering) {
+        offering = true;
+        boonPick.show(r.offer, r.cleared, r.coins);
+      } else if (r.phase !== 'choosing' && offering) {
+        offering = false;
+        boonPick.hide();
+      }
+      if (r.phase === 'choosing') return; // sim paused while picking
+
       const playerInput = input.getInput();
       const lock = input.launchPressed();
-      const events: SimEvent[] = stepMatch(m, playerInput, lock, scaledDt);
+      const events: SimEvent[] = stepRun(r, playerInput, lock, scaledDt);
       juice.handle(events);
       sfx.handle(events);
     },
     render: (alpha: number): void => {
-      scene.sync(match ? match.game : preview, alpha);
+      scene.sync(run ? run.game : preview, alpha);
       juice.update(realDt);
       scene.render();
-      hud.sync(match);
+      hud.sync(run);
     },
   });
 

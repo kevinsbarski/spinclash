@@ -40,7 +40,7 @@ function tryDash(top: Top, dir: { x: number; y: number }): SimEvent | null {
   top.vel.x = (dir.x / m) * TUNING.dashImpulse;
   top.vel.y = (dir.y / m) * TUNING.dashImpulse;
   top.spin = Math.max(0, top.spin - TUNING.dashSpinCost);
-  top.dashCooldown = TUNING.dashCooldown;
+  top.dashCooldown = TUNING.dashCooldown * top.dashCdMul; // boon: faster dashes
   return { kind: 'dash', who: top.id };
 }
 
@@ -81,14 +81,20 @@ export function triggerSpecial(self: Top, opponent: Top): SimEvent[] {
 }
 
 // Advance one round tick. Returns events and sets state.status.
-export function step(state: GameState, playerInput: InputState, dt: number): SimEvent[] {
+// `aiSkill` (0..1) scales enemy aggression — driven by the run ladder.
+export function step(
+  state: GameState,
+  playerInput: InputState,
+  dt: number,
+  aiSkill = 1,
+): SimEvent[] {
   const events: SimEvent[] = [];
   if (state.status !== 'playing') return events;
 
   const player = state.tops.find((t) => t.id === 'player')!;
   const enemy = state.tops.find((t) => t.id === 'enemy')!;
 
-  const enemyInput = computeAiInput(enemy, player, state.arenaRadius);
+  const enemyInput = computeAiInput(enemy, player, state.arenaRadius, aiSkill);
   const inputs: Array<[Top, InputState]> = [
     [player, playerInput],
     [enemy, enemyInput],
@@ -240,18 +246,20 @@ export function nextRound(m: MatchState): void {
 }
 
 // Master tick. `lockPlayer` is the edge-triggered launch lock (Space during launch).
+// `aiSkill` (0..1) scales enemy aggression for this match.
 export function stepMatch(
   m: MatchState,
   playerInput: InputState,
   lockPlayer: boolean,
   dt: number,
+  aiSkill = 1,
 ): SimEvent[] {
   switch (m.phase) {
     case 'launch':
       return stepLaunch(m, lockPlayer, dt);
 
     case 'fighting': {
-      const events = step(m.game, playerInput, dt);
+      const events = step(m.game, playerInput, dt, aiSkill);
       if (m.game.status !== 'playing') {
         const winner: Top['id'] = m.game.status === 'won' ? 'player' : 'enemy';
         m.roundWinner = winner;

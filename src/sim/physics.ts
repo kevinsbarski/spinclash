@@ -36,10 +36,11 @@ export function integrateMovement(top: Top, input: InputState, dt: number): void
   // Wobbling tops have reduced control authority.
   const control = top.state === 'wobbling' ? 0.5 : 1.0;
 
+  const maxSpeed = TUNING.maxSpeed * top.speedMul;
   const moveLen = len(input.move);
   if (moveLen > 1e-6) {
-    const targetX = input.move.x * TUNING.maxSpeed;
-    const targetY = input.move.y * TUNING.maxSpeed;
+    const targetX = input.move.x * maxSpeed;
+    const targetY = input.move.y * maxSpeed;
     const ease = Math.min(TUNING.accel * dt, 1) * control;
     top.vel.x += (targetX - top.vel.x) * ease;
     top.vel.y += (targetY - top.vel.y) * ease;
@@ -53,10 +54,10 @@ export function integrateMovement(top: Top, input: InputState, dt: number): void
   // Clamp to maxSpeed (covers diagonals already, since input is pre-normalized,
   // but guards against numeric drift / external impulses settling).
   const speed = len(top.vel);
-  if (speed > TUNING.maxSpeed && top.dashCooldown <= 0) {
+  if (speed > maxSpeed && top.dashCooldown <= 0) {
     // Only clamp when not actively dashing (dash speed is intentionally higher);
     // dashCooldown>0 means a dash impulse is in flight this window.
-    const s = TUNING.maxSpeed / speed;
+    const s = maxSpeed / speed;
     top.vel.x *= s;
     top.vel.y *= s;
   }
@@ -153,6 +154,11 @@ export function resolveCollision(a: Top, b: Top): SimEvent | null {
 function applyDrain(attacker: Top, defender: Top, impact: number): void {
   const mult = TYPE_MATRIX[attacker.type][defender.type];
   const shield = defender.shielding ? TUNING.shieldDrainMul : 1;
-  const loss = TUNING.spinDrainScale * impact * mult * shield;
+  // Boon modifiers: attacker's dealMul scales output, defender's takeMul scales intake.
+  const loss = TUNING.spinDrainScale * impact * mult * shield * attacker.dealMul * defender.takeMul;
   defender.spin = Math.max(0, defender.spin - loss);
+  // Lifesteal: attacker recovers a fraction of the spin it drained (capped at maxSpin).
+  if (attacker.lifesteal > 0) {
+    attacker.spin = Math.min(attacker.maxSpin, attacker.spin + loss * attacker.lifesteal);
+  }
 }

@@ -40,6 +40,11 @@ export function createTop(init: TopInit): Top {
     shielding: false,
     angle: 0,
     specialCharge: 0,
+    dealMul: 1,
+    takeMul: 1,
+    speedMul: 1,
+    lifesteal: 0,
+    dashCdMul: 1,
   };
 }
 

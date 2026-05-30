@@ -1,11 +1,12 @@
 // src/ui/hud.ts
-// In-match HUD driven by MatchState: spin bars + special-charge meters, round
-// score, the launch timing bar, and round/match result banners. Injects its own
-// DOM + styles; pointer-events:none so it never blocks game input.
-import type { MatchState, Top, TopType } from '../sim/types';
+// In-run HUD driven by RunState: spin bars + special-charge meters, run status
+// (fight #, cleared, coins), the launch timing bar, and the game-over banner.
+// Injects its own DOM + styles; pointer-events:none so it never blocks input.
+import type { Top, TopType } from '../sim/types';
+import type { RunState } from '../sim/run';
 
 export interface HudApi {
-  sync(match: MatchState | null): void;
+  sync(run: RunState | null): void;
 }
 
 const TYPE_LABEL: Record<TopType, string> = {
@@ -44,14 +45,13 @@ const STYLE = `
 .sc-bar--e .sc-ready{text-align:right;}
 .sc-chg.is-ready ~ .sc-ready{visibility:visible;}
 
-.sc-score{position:absolute;top:18px;left:50%;transform:translateX(-50%);
-  display:flex;align-items:center;gap:14px;color:#eaf0ff;font-weight:800;
+.sc-run{position:absolute;top:16px;left:50%;transform:translateX(-50%);
+  display:flex;align-items:center;gap:20px;color:#eaf0ff;font-weight:800;
   text-shadow:0 2px 8px rgba(0,0,0,.6);}
-.sc-score__round{font-size:13px;letter-spacing:.14em;color:#9aa6d6;text-transform:uppercase;}
-.sc-pips{display:flex;gap:6px;}
-.sc-pip{width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,.16);}
-.sc-pips--p .sc-pip.on{background:#5ad1ff;box-shadow:0 0 8px #5ad1ff;}
-.sc-pips--e .sc-pip.on{background:#ff5a5a;box-shadow:0 0 8px #ff5a5a;}
+.sc-run__fight{font-size:20px;letter-spacing:.08em;}
+.sc-run__stat{font-size:14px;color:#9aa6d6;}
+.sc-run__stat b{color:#eaf0ff;}
+.sc-run__coins b{color:#ffd23d;}
 
 .sc-launch{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);
   width:min(420px,70vw);text-align:center;display:none;}
@@ -69,11 +69,9 @@ const STYLE = `
   flex-direction:column;text-align:center;}
 .sc-banner.is-show{display:flex;}
 .sc-banner__title{font-size:clamp(40px,9vw,84px);font-weight:900;letter-spacing:.04em;
-  text-shadow:0 8px 30px rgba(0,0,0,.75);}
+  color:#ff6b6b;text-shadow:0 8px 30px rgba(0,0,0,.75);}
 .sc-banner__sub{margin-top:14px;font-size:20px;font-weight:700;color:#cdd6ff;opacity:.9;
   text-shadow:0 2px 8px rgba(0,0,0,.7);}
-.sc-hud.is-win .sc-banner__title{color:#5ad1ff;}
-.sc-hud.is-lose .sc-banner__title{color:#ff6b6b;}
 `;
 
 function bar(side: 'p' | 'e', label: string): string {
@@ -97,10 +95,10 @@ export function createHud(): HudApi {
   root.innerHTML =
     bar('p', 'You') +
     bar('e', 'Enemy') +
-    `<div class="sc-score">` +
-    `<div class="sc-pips sc-pips--p"></div>` +
-    `<div class="sc-score__round">Round 1</div>` +
-    `<div class="sc-pips sc-pips--e"></div>` +
+    `<div class="sc-run">` +
+    `<div class="sc-run__fight">Fight 1</div>` +
+    `<div class="sc-run__stat sc-run__cleared">Cleared <b>0</b></div>` +
+    `<div class="sc-run__stat sc-run__coins">Coins <b>0</b></div>` +
     `</div>` +
     `<div class="sc-launch"><div class="sc-launch__label">LAUNCH! Tap SPACE at the peak</div>` +
     `<div class="sc-launch__track"><div class="sc-launch__sweet"></div><div class="sc-launch__marker"></div></div></div>` +
@@ -118,26 +116,14 @@ export function createHud(): HudApi {
   const eChgFill = q<HTMLElement>('.sc-bar--e .sc-chg__fill');
   const pLabel = q('.sc-bar--p .sc-bar__label');
   const eLabel = q('.sc-bar--e .sc-bar__label');
-  const pPips = q('.sc-pips--p');
-  const ePips = q('.sc-pips--e');
-  const roundLabel = q('.sc-score__round');
+  const fightLabel = q('.sc-run__fight');
+  const clearedVal = q<HTMLElement>('.sc-run__cleared b');
+  const coinsVal = q<HTMLElement>('.sc-run__coins b');
   const launch = q('.sc-launch');
   const marker = q<HTMLElement>('.sc-launch__marker');
   const banner = q('.sc-banner');
   const bannerTitle = q('.sc-banner__title');
   const bannerSub = q('.sc-banner__sub');
-
-  let pipsBuilt = -1;
-  function buildPips(need: number): void {
-    if (pipsBuilt === need) return;
-    pipsBuilt = need;
-    const make = (n: number): string => Array.from({ length: n }, () => `<div class="sc-pip"></div>`).join('');
-    pPips.innerHTML = make(need);
-    ePips.innerHTML = make(need);
-  }
-  function fillPips(container: HTMLElement, n: number): void {
-    container.querySelectorAll('.sc-pip').forEach((pip, i) => pip.classList.toggle('on', i < n));
-  }
 
   function syncTop(
     top: Top,
@@ -156,45 +142,35 @@ export function createHud(): HudApi {
     label.textContent = `${name} · ${TYPE_LABEL[top.type]}`;
   }
 
-  function sync(match: MatchState | null): void {
-    if (!match) {
+  function sync(run: RunState | null): void {
+    if (!run) {
       root.classList.add('is-hidden');
       return;
     }
     root.classList.remove('is-hidden');
 
-    const player = match.game.tops.find((t) => t.id === 'player')!;
-    const enemy = match.game.tops.find((t) => t.id === 'enemy')!;
+    const player = run.game.tops.find((t) => t.id === 'player')!;
+    const enemy = run.game.tops.find((t) => t.id === 'enemy')!;
     syncTop(player, pFill, pBar, pChg, pChgFill, pLabel, 'You');
     syncTop(enemy, eFill, eBar, eChg, eChgFill, eLabel, 'Enemy');
 
-    buildPips(match.winsNeeded);
-    fillPips(pPips, match.score.player);
-    fillPips(ePips, match.score.enemy);
-    roundLabel.textContent = `Round ${match.round}`;
+    fightLabel.textContent = `Fight ${run.fight}`;
+    clearedVal.textContent = String(run.cleared);
+    coinsVal.textContent = String(run.coins);
 
-    // Launch bar
-    if (match.phase === 'launch') {
+    // Launch bar (only during the launch phase).
+    if (run.phase === 'launch') {
       launch.classList.add('is-show');
-      marker.style.left = `${match.launch.power * 100}%`;
+      marker.style.left = `${run.launch.power * 100}%`;
     } else {
       launch.classList.remove('is-show');
     }
 
-    // Banners
-    root.classList.remove('is-win', 'is-lose');
-    if (match.phase === 'matchOver') {
+    // Game-over banner (boon-pick has its own overlay, so nothing here for 'choosing').
+    if (run.phase === 'gameover') {
       banner.classList.add('is-show');
-      const win = match.matchWinner === 'player';
-      root.classList.add(win ? 'is-win' : 'is-lose');
-      bannerTitle.textContent = win ? 'VICTORY' : 'DEFEATED';
-      bannerSub.textContent = 'Press R for a new match';
-    } else if (match.phase === 'roundOver') {
-      banner.classList.add('is-show');
-      const win = match.roundWinner === 'player';
-      root.classList.add(win ? 'is-win' : 'is-lose');
-      bannerTitle.textContent = win ? 'ROUND WON' : 'ROUND LOST';
-      bannerSub.textContent = `You ${match.score.player} — ${match.score.enemy} Enemy`;
+      bannerTitle.textContent = 'RUN OVER';
+      bannerSub.textContent = `Cleared ${run.cleared} fights · ${run.coins} coins · Press R for a new run`;
     } else {
       banner.classList.remove('is-show');
     }

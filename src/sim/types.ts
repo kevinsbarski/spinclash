@@ -22,6 +22,12 @@ export interface Top {
   shielding: boolean;
   angle: number;          // visual spin angle (radians)
   specialCharge: number;  // 0..1 — fills from combat; at 1 the Spirit move is ready
+  // --- Phase 3 boon modifiers (neutral defaults: 1, 1, 1, 0, 1) ---
+  dealMul: number;        // outgoing spin-drain multiplier (attack)
+  takeMul: number;        // incoming spin-drain multiplier (defense; <1 = tankier)
+  speedMul: number;       // move speed multiplier
+  lifesteal: number;      // 0..1 — fraction of drain dealt returned as spin
+  dashCdMul: number;      // dash cooldown multiplier (<1 = faster dashes)
 }
 
 export interface InputState {
@@ -76,6 +82,12 @@ export const TUNING = {
   launchSweepSpeed: 1.3,        // launch power units per second (triangle 0..1)
   enemyLaunchTarget: 0.85,      // AI locks its launch around here
   roundOverSeconds: 1.8,        // auto-advance delay between rounds
+  // --- Phase 3 (run loop) ---
+  runBaseSkill: 0.15,           // AI skill at fight 1 (timid)
+  runSkillPerFight: 0.13,       // AI skill gained per fight cleared
+  coinsPerFightBase: 10,        // coins for clearing a fight (+ fight number * step)
+  coinsPerFightStep: 5,
+  coinsSkipBonus: 8,            // bonus coins for skipping a boon
 } as const;
 
 export type MatchPhase = 'launch' | 'fighting' | 'roundOver' | 'matchOver';
