@@ -1,0 +1,60 @@
+// src/sim/top.ts  (PURE — no Three.js imports)
+import { TUNING, type SimEvent, type Top, type TopType } from './types';
+
+export interface TopInit {
+  id: Top['id'];
+  type: TopType;
+  pos?: Top['pos'];
+}
+
+// Per-type modifiers (soft, balance is the neutral baseline).
+// ATTACK: lighter + faster spin loss but hits harder; DEFENSE: heavier + tanky.
+const TYPE_MODS: Record<TopType, { mass: number; maxSpin: number }> = {
+  attack: { mass: 0.85, maxSpin: 0.9 },
+  defense: { mass: 1.25, maxSpin: 1.1 },
+  balance: { mass: 1.0, maxSpin: 1.0 },
+};
+
+export function createTop(init: TopInit): Top {
+  const mods = TYPE_MODS[init.type];
+  const maxSpin = TUNING.maxSpin * mods.maxSpin;
+  return {
+    id: init.id,
+    type: init.type,
+    pos: init.pos ? { x: init.pos.x, y: init.pos.y } : { x: 0, y: 0 },
+    vel: { x: 0, y: 0 },
+    spin: maxSpin,
+    maxSpin,
+    radius: TUNING.topRadius,
+    mass: TUNING.baseMass * mods.mass,
+    state: 'spinning',
+    dashCooldown: 0,
+    shielding: false,
+    angle: 0,
+  };
+}
+
+// Transition spinning -> wobbling -> dead based on spin thresholds.
+// Returns a 'wobble' or 'ko' event ONLY on the frame the transition happens, else null.
+// Idempotent: calling again in the same (already-transitioned) state returns null.
+export function updateTopState(top: Top): SimEvent | null {
+  if (top.state === 'dead') return null;
+
+  if (top.spin <= 0) {
+    top.spin = 0;
+    top.state = 'dead';
+    return { kind: 'ko', who: top.id };
+  }
+
+  if (top.spin <= TUNING.wobbleThreshold) {
+    if (top.state !== 'wobbling') {
+      top.state = 'wobbling';
+      return { kind: 'wobble', who: top.id };
+    }
+    return null;
+  }
+
+  // spin above threshold -> healthy
+  top.state = 'spinning';
+  return null;
+}

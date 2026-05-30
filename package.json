@@ -1,0 +1,22 @@
+{
+  "name": "spinclash",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "three": "latest"
+  },
+  "devDependencies": {
+    "typescript": "^5",
+    "vite": "^6",
+    "vitest": "^2",
+    "@types/three": "latest"
+  }
+}
