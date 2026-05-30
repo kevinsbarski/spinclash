@@ -34,8 +34,10 @@ describe('part deltas multiply over the base', () => {
   });
 
   it('flat tip raises speed + ring-out risk but adds decay', () => {
-    const t = createTop({ id: 'player', type: 'attack' });
-    applyParts(t, { crest: 'crest_attack', core: 'core_stock', tip: 'tip_flat' });
+    // crest_stamina is in NO synergy, so this isolates the tip's pure deltas
+    // (crest_attack + tip_flat would trigger the Assassin synergy → +8% speed).
+    const t = createTop({ id: 'player', type: 'stamina' });
+    applyParts(t, { crest: 'crest_stamina', core: 'core_stock', tip: 'tip_flat' });
     expect(t.speedMul).toBeCloseTo(1.18, 6);
     expect(t.ringoutRisk).toBeCloseTo(1.35, 6);
     expect(t.partDecayMul).toBeCloseTo(1.15, 6);
@@ -50,10 +52,11 @@ describe('part deltas multiply over the base', () => {
   });
 
   it('deltas compound across two non-neutral parts', () => {
-    const t = createTop({ id: 'player', type: 'balance' });
-    applyParts(t, { crest: 'crest_balance', core: 'core_vortex', tip: 'tip_flat' });
-    // decay: vortex 0.85 * flat 1.15
-    expect(t.partDecayMul).toBeCloseTo(0.85 * 1.15, 6);
+    // core_heavy + tip_flat form NO synergy (and crest_stamina is in none), so
+    // this isolates pure compounding: speed = heavy 0.92 * flat 1.18.
+    const t = createTop({ id: 'player', type: 'stamina' });
+    applyParts(t, { crest: 'crest_stamina', core: 'core_heavy', tip: 'tip_flat' });
+    expect(t.speedMul).toBeCloseTo(0.92 * 1.18, 6);
   });
 });
 
