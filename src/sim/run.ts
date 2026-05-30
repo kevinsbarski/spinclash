@@ -121,7 +121,9 @@ export function stepRun(
       return [];
 
     case 'fighting': {
-      const events = step(run.game, playerInput, dt, skillForFight(run.fight));
+      const skill =
+        TUNING.aiSkillOverride >= 0 ? TUNING.aiSkillOverride : skillForFight(run.fight);
+      const events = step(run.game, playerInput, dt, skill);
       if (run.game.status === 'won') {
         run.cleared += 1;
         run.coins += coinsForClear(run.fight);

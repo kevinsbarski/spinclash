@@ -124,7 +124,7 @@ export function resolveCollision(a: Top, b: Top): SimEvent | null {
   if (vAN > 0) return null;
 
   // shield reduces the knockback the shielder receives -> use per-top knockback mult
-  const e = 0.8; // restitution (spec value)
+  const e = TUNING.restitution; // bounciness (live-tunable)
   let j = (-(1 + e) * vAN) / (invA + invB);
   j *= TUNING.knockbackScale;
 

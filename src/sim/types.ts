@@ -66,6 +66,7 @@ export const TUNING = {
   dashSpinCost: 8,
   bowlPull: 2.2,
   knockbackScale: 1.0,
+  restitution: 0.8,             // collision bounciness 0..1 (was hardcoded in physics)
   spinDrainScale: 0.6,
   shieldDrainMul: 0.45,
   shieldKnockbackMul: 0.6,
@@ -88,7 +89,12 @@ export const TUNING = {
   coinsPerFightBase: 10,        // coins for clearing a fight (+ fight number * step)
   coinsPerFightStep: 5,
   coinsSkipBonus: 8,            // bonus coins for skipping a boon
-} as const;
+  // --- debug/tuning ---
+  // aiSkillOverride: -1 => use the per-fight difficulty ramp; 0..1 => force that skill.
+  aiSkillOverride: -1,
+};
+// NOTE: intentionally NOT `as const` — the live tuning panel (ui/tuner.ts) mutates
+// these fields at runtime, and the sim reads them per tick so changes apply live.
 
 export type MatchPhase = 'launch' | 'fighting' | 'roundOver' | 'matchOver';
 

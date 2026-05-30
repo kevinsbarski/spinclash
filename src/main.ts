@@ -12,6 +12,7 @@ import { createSfx } from './render/sfx';
 import { createHud } from './ui/hud';
 import { createTypeSelect } from './ui/typeselect';
 import { createBoonPick } from './ui/boonpick';
+import { createTuner } from './ui/tuner';
 import { createInitialState } from './sim/match';
 import { createRun, stepRun, chooseBoon, type RunState } from './sim/run';
 import type { SimEvent } from './sim/types';
@@ -27,6 +28,7 @@ function main(): void {
   const sfx = createSfx();
   const input = createInput();
   const hud = createHud();
+  createTuner(); // live balance panel — toggle with the ` (backtick) key
 
   let run: RunState | null = null;
   let seed = 1;
