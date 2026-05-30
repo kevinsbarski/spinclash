@@ -65,27 +65,32 @@ export const SPIRITS: Record<TopType, SpiritDef> = {
 // CORES = weight/stamina deltas. TIPS = movement/risk deltas.
 // "stock" parts are all-neutral so a stock build == today's per-type balance.
 export const PARTS: Record<string, Part> = {
-  // Crests (one per type) — pure identity, neutral deltas.
+  // Crests (one per type) — pure identity, neutral deltas. The crest carries the
+  // DEFAULT visual for its type (disc/blades/seg + a default discH and tip); a
+  // Core/Tip only OVERRIDES discH/tip when equipped, so a stock build keeps the
+  // type's iconic look while staying stat-neutral.
   crest_attack: { id: 'crest_attack', slot: 'crest', name: 'Striker Crest', rarity: 'common',
-    stats: { type: 'attack' }, visual: { blades: 4, bladeKind: 'spike', bladeLen: 0.3, disc: 0.5, seg: 6 } },
+    stats: { type: 'attack' }, visual: { blades: 4, bladeKind: 'spike', bladeLen: 0.3, disc: 0.5, seg: 6, discH: 0.18, tip: 'sharp' } },
   crest_defense: { id: 'crest_defense', slot: 'crest', name: 'Bulwark Crest', rarity: 'common',
-    stats: { type: 'defense' }, visual: { blades: 8, bladeKind: 'block', bladeLen: 0.12, disc: 0.62, seg: 16 } },
+    stats: { type: 'defense' }, visual: { blades: 8, bladeKind: 'block', bladeLen: 0.12, disc: 0.62, seg: 16, discH: 0.3, tip: 'ball' } },
   crest_stamina: { id: 'crest_stamina', slot: 'crest', name: 'Endure Crest', rarity: 'common',
-    stats: { type: 'stamina' }, visual: { blades: 3, bladeKind: 'fin', bladeLen: 0.14, disc: 0.44, seg: 20 } },
+    stats: { type: 'stamina' }, visual: { blades: 3, bladeKind: 'fin', bladeLen: 0.14, disc: 0.44, seg: 20, discH: 0.36, tip: 'point' } },
   crest_balance: { id: 'crest_balance', slot: 'crest', name: 'Even Crest', rarity: 'common',
-    stats: { type: 'balance' }, visual: { blades: 6, bladeKind: 'fin', bladeLen: 0.18, disc: 0.52, seg: 9 } },
+    stats: { type: 'balance' }, visual: { blades: 6, bladeKind: 'fin', bladeLen: 0.18, disc: 0.52, seg: 9, discH: 0.24, tip: 'point' } },
 
-  // Cores (mid) — weight & stamina. "stock" is neutral.
+  // Cores (mid) — weight & stamina. "stock" is neutral AND adds no visual
+  // override (the crest's default discH shows through).
   core_stock: { id: 'core_stock', slot: 'core', name: 'Standard Core', rarity: 'common',
-    stats: {}, visual: { discH: 0.24, seg: 12 } },
+    stats: {}, visual: {} },
   core_heavy: { id: 'core_heavy', slot: 'core', name: 'Heavy Core', rarity: 'common',
-    stats: { massMul: 1.25, maxSpinMul: 1.05, speedMul: 0.92 }, visual: { discH: 0.34, seg: 18, disc: 0.6 } },
+    stats: { massMul: 1.25, maxSpinMul: 1.05, speedMul: 0.92 }, visual: { discH: 0.36, seg: 18 } },
   core_vortex: { id: 'core_vortex', slot: 'core', name: 'Vortex Core', rarity: 'rare',
-    stats: { maxSpinMul: 1.2, decayMul: 0.85, massMul: 0.92 }, visual: { discH: 0.3, seg: 24 } },
+    stats: { maxSpinMul: 1.2, decayMul: 0.85, massMul: 0.92 }, visual: { discH: 0.28, seg: 24 } },
 
-  // Tips (bottom) — movement & ring-out risk. "stock" is neutral.
-  tip_stock: { id: 'tip_stock', slot: 'tip', name: 'Point Tip', rarity: 'common',
-    stats: {}, visual: { tip: 'point' } },
+  // Tips (bottom) — movement & ring-out risk. "stock" is neutral AND adds no
+  // visual override (the crest's default tip shape shows through).
+  tip_stock: { id: 'tip_stock', slot: 'tip', name: 'Standard Tip', rarity: 'common',
+    stats: {}, visual: {} },
   tip_flat: { id: 'tip_flat', slot: 'tip', name: 'Flat Tip', rarity: 'common',
     stats: { speedMul: 1.18, dashCdMul: 0.85, ringoutRiskMul: 1.35, decayMul: 1.15 }, visual: { tip: 'sharp' } },
   tip_ball: { id: 'tip_ball', slot: 'tip', name: 'Ball Tip', rarity: 'common',

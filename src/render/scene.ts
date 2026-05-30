@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameState, Top, TopType } from '../sim/types';
+import { PARTS, stockBuild, type Build, type PartVisual } from '../sim/parts';
 
 type TopId = 'player' | 'enemy';
 
@@ -13,6 +14,7 @@ export interface SceneApi {
   render(): void;
   sync(state: GameState, alpha: number): void;
   meshFor(id: TopId): any;
+  setBuild(id: TopId, build: Build): void; // re-assemble a top's 3 parts
   resize(): void;
 }
 
@@ -314,11 +316,15 @@ export function createScene(
   buildLights(scene);
   buildArena(scene, arenaRadius);
 
+  // Desired build per top; defaults derived from type in syncTop until setBuild.
+  const desiredBuild = new Map<TopId, Build>();
+
   // Build both tops, indexed by id ('player' | 'enemy').
   const tops = new Map<TopId, TopRender>();
   for (const id of IDS) {
     const color = id === 'player' ? PLAYER_COLOR : ENEMY_COLOR;
-    const { group, spinPivot, variants } = makeTopMesh(color);
+    const initBuild = stockBuild('balance');
+    const { group, spinPivot, assembled } = makeTopMesh(color, initBuild);
     scene.add(group);
 
     const { line, positions } = makeTrail(color);
@@ -327,8 +333,9 @@ export function createScene(
     tops.set(id, {
       group,
       spinPivot,
-      variants,
-      type: null,
+      color,
+      assembled,
+      buildKey: buildKeyOf(initBuild),
       prevX: 0,
       prevZ: 0,
       curX: 0,
@@ -337,6 +344,23 @@ export function createScene(
       trail: line,
       trailPos: positions,
     });
+  }
+
+  // Reassemble a top's body when its 3-part build changes (between fights only).
+  function applyBuild(tr: TopRender, build: Build): void {
+    const key = buildKeyOf(build);
+    if (key === tr.buildKey) return;
+    tr.spinPivot.remove(tr.assembled.group);
+    disposeObject(tr.assembled.group);
+    tr.assembled = assembleBuild(tr.color, build);
+    tr.spinPivot.add(tr.assembled.group);
+    tr.buildKey = key;
+  }
+
+  function setBuild(id: TopId, build: Build): void {
+    desiredBuild.set(id, build);
+    const tr = tops.get(id);
+    if (tr) applyBuild(tr, build);
   }
 
   function setCanvasSize(): void {
@@ -377,11 +401,10 @@ export function createScene(
     const dead = top.state === 'dead';
     const wobbling = top.state === 'wobbling';
 
-    // Swap to the variant matching this top's type (only changes between fights).
-    if (tr.type !== top.type) {
-      for (const [t, variant] of tr.variants) variant.group.visible = t === top.type;
-      tr.type = top.type;
-    }
+    // Ensure the assembled body matches the desired build (default: stock for the
+    // top's current type). Only reassembles when the build actually changes.
+    const want = desiredBuild.get(top.id) ?? stockBuild(top.type);
+    if (buildKeyOf(want) !== tr.buildKey) applyBuild(tr, want);
 
     // Spin scales with remaining spin (0..maxSpin); dead tops stop spinning.
     const spinFrac = dead
@@ -391,11 +414,8 @@ export function createScene(
     tr.spinPivot.rotation.y = tr.spinPhase;
 
     // Spin-blur halo: invisible at rest, fades in with RPM so fast spin reads.
-    const active = tr.variants.get(top.type);
-    if (active) {
-      const blurMat = active.blur.material as THREE.MeshBasicMaterial;
-      blurMat.opacity = dead ? 0 : Math.min(0.4, spinFrac * 0.45);
-    }
+    const blurMat = tr.assembled.blur.material as THREE.MeshBasicMaterial;
+    blurMat.opacity = dead ? 0 : Math.min(0.4, spinFrac * 0.45);
 
     tr.group.position.set(x, 0, z);
 
@@ -450,5 +470,5 @@ export function createScene(
     setCanvasSize();
   }
 
-  return { camera, scene, renderer, render, sync, meshFor, resize };
+  return { camera, scene, renderer, render, sync, meshFor, setBuild, resize };
 }
