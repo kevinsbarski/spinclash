@@ -74,7 +74,8 @@ export function integrateMovement(top: Top, input: InputState, dt: number): void
 export function applyBowlAndRingout(top: Top, arenaRadius: number, dt = 1 / 60): SimEvent | null {
   const dist = len(top.pos);
   if (dist > 1e-6) {
-    const pull = TUNING.bowlPull * dist * dt;
+    // ringoutRisk weakens the centering pull (Tip part: flat/fast tips drift to the rim).
+    const pull = (TUNING.bowlPull / Math.max(0.01, top.ringoutRisk)) * dist * dt;
     top.vel.x -= (top.pos.x / dist) * pull;
     top.vel.y -= (top.pos.y / dist) * pull;
   }

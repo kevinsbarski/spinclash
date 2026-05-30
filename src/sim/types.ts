@@ -28,6 +28,9 @@ export interface Top {
   speedMul: number;       // move speed multiplier
   lifesteal: number;      // 0..1 — fraction of drain dealt returned as spin
   dashCdMul: number;      // dash cooldown multiplier (<1 = faster dashes)
+  // --- Parts modifiers (deltas applied over the per-type base; neutral = 1) ---
+  ringoutRisk: number;    // >1 = weaker centering (Tip drifts toward rim); default 1
+  partDecayMul: number;   // multiplies passive decay on top of the type's base; default 1
 }
 
 export interface InputState {

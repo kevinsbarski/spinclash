@@ -144,7 +144,7 @@ export function step(
   // 5) passive spin decay (per-type; wobbling + shielding drain faster)
   for (const [top] of inputs) {
     if (top.state === 'dead') continue;
-    let drain = TUNING.spinDecayPerSec * passiveDecayMul(top.type);
+    let drain = TUNING.spinDecayPerSec * passiveDecayMul(top.type) * top.partDecayMul;
     if (top.state === 'wobbling') drain *= 2;
     if (top.shielding) drain *= 1.5;
     top.spin = Math.max(0, top.spin - drain * dt);

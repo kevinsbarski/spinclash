@@ -1,9 +1,10 @@
 // src/render/juice.ts
 // Game-feel layer — MINIMAL and ON-ENTITY by design. Routine collisions must NOT
 // shake the screen (you're tracking two fast tops; a shaking camera makes it
-// unplayable). Impact punch lives on the struck top: a brief rim-glow flash,
-// squash/stretch, and a small contact spark burst. Screen shake is reserved for
-// KO / special only, and even then it's tiny. Hit-stop carries most of the "weight".
+// unplayable). Impact punch lives on the struck top: a brief squash/stretch and a
+// small contact spark burst — NO emissive flash (it read as a light on the top).
+// Screen shake is reserved for KO / special only, and even then it's tiny.
+// Hit-stop carries most of the "weight".
 import * as THREE from 'three';
 import type { SimEvent } from '../sim/types';
 import type { SceneApi } from './scene';
@@ -33,9 +34,7 @@ const TRAUMA_DECAY = 3.2; // per second — fast settle; was 1.5
 const TRAUMA_KO = 0.5;
 const TRAUMA_SPECIAL = 0.35;
 
-// On-entity flash (rim glow on the STRUCK top only, not full white, not both).
-const FLASH_SECONDS = 0.12;
-const FLASH_MAX_INTENSITY = 0.7; // emissive boost (was full-white 1.1)
+// On-entity feedback — squash/stretch only (no emissive flash; it read as light).
 const SQUASH_SECONDS = 0.14;
 const SQUASH_AMOUNT = 0.18; // was 0.28
 
@@ -44,7 +43,6 @@ const SPARK_POOL = 48;
 const SPARK_MIN_IMPACT = 2.0; // grazes make no sparks
 
 type Spark = { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number; max: number };
-type EmissiveSnapshot = { mat: THREE.MeshStandardMaterial; hex: number; inten: number };
 
 function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
@@ -66,10 +64,9 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
   let trauma = 0;
   let shakeClock = 0;
 
-  // Each struck top flashes/squashes independently keyed by its Object3D.
-  const flash = new Map<THREE.Object3D, number>();
+  // Each struck top squashes independently keyed by its Object3D. (No emissive
+  // flash — that read as a "light on the beyblade", which the user does not want.)
   const squash = new Map<THREE.Object3D, number>();
-  const emissiveByGroup = new Map<THREE.Object3D, EmissiveSnapshot[]>();
 
   // --- small spark pool ---
   const sparkGeo = new THREE.TetrahedronGeometry(0.08);
@@ -101,21 +98,6 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
       s.mesh.scale.setScalar(0.5 + t * 0.8);
       s.mesh.visible = true;
     }
-  }
-
-  function snapshotEmissive(group: THREE.Object3D): EmissiveSnapshot[] {
-    const existing = emissiveByGroup.get(group);
-    if (existing) return existing;
-    const list: EmissiveSnapshot[] = [];
-    group.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      const mat = mesh.material as THREE.MeshStandardMaterial | undefined;
-      if (mesh.isMesh && mat && mat.emissive) {
-        list.push({ mat, hex: mat.emissive.getHex(), inten: mat.emissiveIntensity });
-      }
-    });
-    emissiveByGroup.set(group, list);
-    return list;
   }
 
   // Punch a SINGLE struck top. NO emissive flash (that warm/white glow read as a
@@ -186,30 +168,6 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
       s.mesh.position.z += s.vz * realDt;
       const k = s.life / s.max;
       s.mesh.scale.setScalar(Math.max(0.01, k * 1.0));
-    }
-
-    // Rim-glow flash decay (warm glow, not blown-out white).
-    for (const [group, rem] of flash) {
-      const r = rem - realDt;
-      const list = emissiveByGroup.get(group);
-      if (!list) {
-        flash.delete(group);
-        continue;
-      }
-      if (r <= 0) {
-        flash.delete(group);
-        for (const o of list) {
-          o.mat.emissive.setHex(o.hex);
-          o.mat.emissiveIntensity = o.inten;
-        }
-      } else {
-        flash.set(group, r);
-        const k = r / FLASH_SECONDS;
-        for (const o of list) {
-          o.mat.emissive.setHex(0xffd9a0); // warm spark glow, not pure white
-          o.mat.emissiveIntensity = o.inten + FLASH_MAX_INTENSITY * k;
-        }
-      }
     }
 
     // Squash/stretch decay (gentle).
