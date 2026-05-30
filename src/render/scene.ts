@@ -285,17 +285,14 @@ function buildArena(scene: THREE.Scene, arenaRadius: number): void {
 }
 
 function buildLights(scene: THREE.Scene): void {
-  // Lighting effect is intentionally ALMOST INVISIBLE: a flat even ambient does
-  // nearly all the work (no direction, no highlight, no gradient), so tops read
-  // as flat solid colour. A whisper of directional (0.08) gives the faintest hint
-  // of form — you can barely tell it's there. Colour mostly comes from the
-  // materials' base + emissive tint, not from light.
-  const ambient = new THREE.AmbientLight(0xffffff, 0.62);
+  // NO lighting effect: a single flat AmbientLight illuminates every surface
+  // equally — no direction, no highlight, no specular, no gradient. There is no
+  // directional/point/spot/hemisphere light at all, so nothing casts shading.
+  // (Ambient must stay: with MeshStandard materials and zero lights the scene
+  // renders pure black. This is the flattest possible look while staying visible;
+  // colour reads from the materials' flat base + faint emissive tint.)
+  const ambient = new THREE.AmbientLight(0xffffff, 0.7);
   scene.add(ambient);
-
-  const key = new THREE.DirectionalLight(0xffffff, 0.08);
-  key.position.set(6, 12, 6);
-  scene.add(key);
 }
 
 export function createScene(
