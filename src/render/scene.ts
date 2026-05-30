@@ -23,6 +23,8 @@ export interface SceneApi {
 const CLEAR_COLOR = 0x0b0e1a; // deep navy
 const PLAYER_COLOR = 0x33aaff; // bright blue
 const ENEMY_COLOR = 0xff3b3b; // bold red
+const METAL_COLOR = 0xc8ccd2; // chrome — energy ring + driver (bright near-white steel)
+const STEEL_COLOR = 0x8a9099; // gunmetal — weight disk (a visibly separate darker layer)
 const BOWL_COLOR = 0x0a0a12; // near-black matte dish
 const RIM_COLOR = 0xe01010; // bold saturated red rim band
 const FLANGE_COLOR = 0x2a2d38; // mid-dark grey outer shelf
@@ -145,10 +147,10 @@ function makeCrestMesh(v: ResolvedVisual, metal: THREE.Material, accent: THREE.M
     if (v.bladeKind === 'spike') {
       const bg = new THREE.ConeGeometry(0.09, v.bladeLen, 4);
       bg.rotateZ(-Math.PI / 2); // point along +x
-      blade = new THREE.Mesh(bg, metal);
+      blade = new THREE.Mesh(bg, accent);
       outR = v.disc + v.bladeLen * 0.45;
     } else if (v.bladeKind === 'block') {
-      blade = new THREE.Mesh(new THREE.BoxGeometry(v.bladeLen, v.discH * 0.95, 0.18), metal);
+      blade = new THREE.Mesh(new THREE.BoxGeometry(v.bladeLen, v.discH * 0.95, 0.18), accent);
       outR = v.disc + v.bladeLen * 0.3;
     } else {
       blade = new THREE.Mesh(new THREE.BoxGeometry(v.bladeLen, v.discH * 0.7, 0.06), accent);
@@ -183,26 +185,39 @@ function assembleBuild(color: number, build: Build): Assembled {
   const v = resolveBuildVisual(build);
   const g = new THREE.Group();
 
-  const metal = new THREE.MeshStandardMaterial({
-    color,
+  // Metal-Masters recipe: body is neutral chrome/steel; the SATURATED team color
+  // lives only on the trim + blades. (Was: whole body = team color -> "coin" look.)
+  const chrome = new THREE.MeshStandardMaterial({
+    color: METAL_COLOR,
     flatShading: true,
     metalness: 0.0,
     roughness: 0.85,
-    emissive: new THREE.Color(color).multiplyScalar(0.16),
+    emissive: new THREE.Color(METAL_COLOR).multiplyScalar(0.12),
     emissiveIntensity: 1.0,
   });
+  // Gunmetal weight disk — darker so the stacked metal rings read as separate.
+  const steel = new THREE.MeshStandardMaterial({
+    color: STEEL_COLOR,
+    flatShading: true,
+    metalness: 0.0,
+    roughness: 0.9,
+    emissive: new THREE.Color(STEEL_COLOR).multiplyScalar(0.1),
+    emissiveIntensity: 1.0,
+  });
+  // Team color = the one saturated accent (emblem + blades), emissive-boosted so
+  // it reads under the single flat ambient with no directional light.
   const accent = new THREE.MeshStandardMaterial({
-    color: 0xc8d0e8,
+    color,
     flatShading: true,
     metalness: 0.0,
     roughness: 0.8,
-    emissive: new THREE.Color(0x1a2238),
+    emissive: new THREE.Color(color).multiplyScalar(0.3),
     emissiveIntensity: 1.0,
   });
 
-  g.add(makeCoreMesh(v, metal)); // mid
-  g.add(makeCrestMesh(v, metal, accent)); // top
-  g.add(makeTipMesh(v, metal)); // bottom
+  g.add(makeCoreMesh(v, steel)); // mid: gunmetal weight disk
+  g.add(makeCrestMesh(v, chrome, accent)); // top: chrome energy ring + team-color trim
+  g.add(makeTipMesh(v, chrome)); // bottom: chrome driver
 
   // Spin-blur halo — fades in with RPM so fast spin reads as an afterimage.
   const blur = new THREE.Mesh(
