@@ -118,12 +118,11 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
     return list;
   }
 
-  // Flash + squash a SINGLE top (the one that was struck). Keeps the top's own
-  // colour family (warm glow) rather than blowing it out to white.
+  // Punch a SINGLE struck top. NO emissive flash (that warm/white glow read as a
+  // "light on the beyblade" and the user explicitly does not want it) — only a
+  // brief physical squash/stretch, which is geometry deformation, not light.
   function punchTop(group: THREE.Object3D | null): void {
     if (!group) return;
-    snapshotEmissive(group);
-    flash.set(group, FLASH_SECONDS);
     squash.set(group, SQUASH_SECONDS);
   }
 
