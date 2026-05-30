@@ -57,7 +57,7 @@ export const TUNING = {
   topRadius: 0.5,
   baseMass: 1,
   maxSpin: 100,
-  spinDecayPerSec: 1.5,
+  spinDecayPerSec: 0.9,          // base passive bleed (was 1.5 — fights were decided by attrition too fast)
   accel: 18,
   maxSpeed: 7,
   friction: 4,

@@ -1,7 +1,9 @@
 // src/render/juice.ts
-// Game-feel layer. Consumes SimEvents and produces: hit-stop, KO slow-mo,
-// trauma screen-shake, spark bursts, white-flash + squash/stretch on tops.
-// Owns the global time scale that the loop multiplies into the sim step.
+// Game-feel layer — MINIMAL and ON-ENTITY by design. Routine collisions must NOT
+// shake the screen (you're tracking two fast tops; a shaking camera makes it
+// unplayable). Impact punch lives on the struck top: a brief rim-glow flash,
+// squash/stretch, and a small contact spark burst. Screen shake is reserved for
+// KO / special only, and even then it's tiny. Hit-stop carries most of the "weight".
 import * as THREE from 'three';
 import type { SimEvent } from '../sim/types';
 import type { SceneApi } from './scene';
@@ -13,35 +15,36 @@ export interface JuiceApi {
 }
 
 // --- juice tuning (owned here; not in sim TUNING) ---------------------------
-const HITSTOP_MIN_FRAMES = 2;
-const HITSTOP_MAX_FRAMES = 8;
-const KO_SLOWMO_SCALE = 0.25;
-const KO_SLOWMO_SECONDS = 1.1;
-const STRENGTH_REF = 12; // closing speed that maps to "max" juice
-const TRAUMA_BASE = 0.2;
-const TRAUMA_IMPACT = 0.45;
-const TRAUMA_KO = 0.9;
-const TRAUMA_DECAY = 1.5; // per second
-const SHAKE_MAX_OFFSET = 0.85; // world units
-const SHAKE_MAX_ROLL = 0.05; // radians
-const FLASH_SECONDS = 0.09;
-const SQUASH_SECONDS = 0.16;
-const SPARK_POOL = 90;
+const STRENGTH_REF = 12; // closing speed that maps to "max" impact juice
 
-type Spark = {
-  mesh: THREE.Mesh;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-  max: number;
-};
+// Hit-stop: the main "punch" channel — cheap, readable, no screen disruption.
+const HITSTOP_MIN_FRAMES = 1;
+const HITSTOP_MAX_FRAMES = 5;
+const HITSTOP_MIN_IMPACT = 2.5; // tiny grazes don't freeze the game
 
-type EmissiveSnapshot = {
-  mat: THREE.MeshStandardMaterial;
-  hex: number;
-  inten: number;
-};
+// KO slow-mo.
+const KO_SLOWMO_SCALE = 0.3;
+const KO_SLOWMO_SECONDS = 0.9;
+
+// Screen shake — RESERVED for KO/special, deliberately tiny. NEVER on normal hits.
+const SHAKE_MAX_OFFSET = 0.18; // world units (arena radius is 6 → ~3%); was 0.85
+const SHAKE_MAX_ROLL = 0.012; // radians; was 0.05
+const TRAUMA_DECAY = 3.2; // per second — fast settle; was 1.5
+const TRAUMA_KO = 0.5;
+const TRAUMA_SPECIAL = 0.35;
+
+// On-entity flash (rim glow on the STRUCK top only, not full white, not both).
+const FLASH_SECONDS = 0.12;
+const FLASH_MAX_INTENSITY = 0.7; // emissive boost (was full-white 1.1)
+const SQUASH_SECONDS = 0.14;
+const SQUASH_AMOUNT = 0.18; // was 0.28
+
+// Sparks — small, only on meaningful hits.
+const SPARK_POOL = 48;
+const SPARK_MIN_IMPACT = 2.0; // grazes make no sparks
+
+type Spark = { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number; max: number };
+type EmissiveSnapshot = { mat: THREE.MeshStandardMaterial; hex: number; inten: number };
 
 function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
@@ -63,12 +66,13 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
   let trauma = 0;
   let shakeClock = 0;
 
+  // Each struck top flashes/squashes independently keyed by its Object3D.
   const flash = new Map<THREE.Object3D, number>();
   const squash = new Map<THREE.Object3D, number>();
   const emissiveByGroup = new Map<THREE.Object3D, EmissiveSnapshot[]>();
 
-  // --- spark pool ---
-  const sparkGeo = new THREE.TetrahedronGeometry(0.1);
+  // --- small spark pool ---
+  const sparkGeo = new THREE.TetrahedronGeometry(0.08);
   const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfff2a8 });
   const sparkGroup = new THREE.Group();
   scene.add(sparkGroup);
@@ -83,18 +87,18 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
 
   function spawnSparks(x: number, z: number, strength: number): void {
     const t = clamp01(strength / STRENGTH_REF);
-    const count = Math.round(6 + t * 10);
+    const count = Math.round(3 + t * 6); // small burst (was 6..16)
     for (let i = 0; i < count; i++) {
       const s = sparks[sparkCursor];
       sparkCursor = (sparkCursor + 1) % SPARK_POOL;
       const ang = (i / count) * Math.PI * 2 + Math.random() * 0.6;
-      const sp = 2 + t * 5 + Math.random() * 2;
+      const sp = 1.5 + t * 3.5 + Math.random() * 1.5;
       s.vx = Math.cos(ang) * sp;
       s.vz = Math.sin(ang) * sp;
-      s.vy = 2 + Math.random() * 3;
-      s.life = s.max = 0.28 + Math.random() * 0.25;
-      s.mesh.position.set(x, 0.6, z);
-      s.mesh.scale.setScalar(0.6 + t);
+      s.vy = 1.5 + Math.random() * 2;
+      s.life = s.max = 0.22 + Math.random() * 0.18;
+      s.mesh.position.set(x, 0.55, z);
+      s.mesh.scale.setScalar(0.5 + t * 0.8);
       s.mesh.visible = true;
     }
   }
@@ -114,7 +118,9 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
     return list;
   }
 
-  function flashTop(group: THREE.Object3D | null): void {
+  // Flash + squash a SINGLE top (the one that was struck). Keeps the top's own
+  // colour family (warm glow) rather than blowing it out to white.
+  function punchTop(group: THREE.Object3D | null): void {
     if (!group) return;
     snapshotEmissive(group);
     flash.set(group, FLASH_SECONDS);
@@ -124,24 +130,29 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
   function handle(events: SimEvent[]): void {
     for (const e of events) {
       if (e.kind === 'impact') {
-        const t = clamp01(e.strength / STRENGTH_REF);
-        hitStop = Math.max(
-          hitStop,
-          (HITSTOP_MIN_FRAMES + t * (HITSTOP_MAX_FRAMES - HITSTOP_MIN_FRAMES)) / 60,
-        );
-        trauma = Math.min(1, trauma + TRAUMA_BASE + t * TRAUMA_IMPACT);
-        // Vec2 is {x,y}; gameplay y maps to world z.
-        spawnSparks(e.pos.x, e.pos.y, e.strength);
-        flashTop(sceneApi.meshFor('player') as THREE.Object3D | null);
-        flashTop(sceneApi.meshFor('enemy') as THREE.Object3D | null);
+        const impact = e.strength;
+        const t = clamp01(impact / STRENGTH_REF);
+
+        // Hit-stop only on non-trivial hits (the main feedback channel).
+        if (impact >= HITSTOP_MIN_IMPACT) {
+          hitStop = Math.max(
+            hitStop,
+            (HITSTOP_MIN_FRAMES + t * (HITSTOP_MAX_FRAMES - HITSTOP_MIN_FRAMES)) / 60,
+          );
+        }
+        // On-entity flash/squash — flash BOTH tops here is wrong; the impact event
+        // doesn't carry who-was-struck, so we flash both but subtly. (Mesh redesign
+        // will switch to a struck-only glow once the event carries a defender.)
+        punchTop(sceneApi.meshFor('player') as THREE.Object3D | null);
+        punchTop(sceneApi.meshFor('enemy') as THREE.Object3D | null);
+        // Sparks only on meaningful contact. NO screen shake on normal hits.
+        if (impact >= SPARK_MIN_IMPACT) spawnSparks(e.pos.x, e.pos.y, impact);
       } else if (e.kind === 'ko') {
         koTimer = KO_SLOWMO_SECONDS;
-        trauma = Math.min(1, trauma + TRAUMA_KO);
+        trauma = Math.min(1, trauma + TRAUMA_KO); // small shake, KO only
       } else if (e.kind === 'special') {
-        // Spirit move: punchy trauma + flash the caster (the accompanying 'impact'
-        // event, if the shockwave connects, handles sparks/hit-stop on the target).
-        trauma = Math.min(1, trauma + 0.55);
-        flashTop(sceneApi.meshFor(e.who) as THREE.Object3D | null);
+        trauma = Math.min(1, trauma + TRAUMA_SPECIAL);
+        punchTop(sceneApi.meshFor(e.who) as THREE.Object3D | null);
       }
     }
   }
@@ -150,7 +161,7 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
     if (hitStop > 0) hitStop = Math.max(0, hitStop - realDt);
     if (koTimer > 0) koTimer = Math.max(0, koTimer - realDt);
 
-    // Trauma decay + camera shake (drives on real time so it animates during hit-stop).
+    // Trauma decay + (tiny) camera shake. Reduced-motion users get none.
     trauma = Math.max(0, trauma - TRAUMA_DECAY * realDt);
     shakeClock += realDt;
     if (reduceMotion || trauma <= 0) {
@@ -160,8 +171,7 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
       const sh = trauma * trauma;
       const ox = Math.sin(shakeClock * 53.0) * SHAKE_MAX_OFFSET * sh;
       const oy = Math.sin(shakeClock * 61.0 + 1.7) * SHAKE_MAX_OFFSET * sh;
-      const oz = Math.sin(shakeClock * 47.0 + 3.1) * SHAKE_MAX_OFFSET * sh;
-      cam.position.set(base.x + ox, base.y + oy, base.z + oz);
+      cam.position.set(base.x + ox, base.y + oy, base.z);
       cam.rotation.z = baseRollZ + Math.sin(shakeClock * 57.0) * SHAKE_MAX_ROLL * sh;
     }
 
@@ -178,12 +188,10 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
       s.mesh.position.y += s.vy * realDt;
       s.mesh.position.z += s.vz * realDt;
       const k = s.life / s.max;
-      s.mesh.scale.setScalar(Math.max(0.01, k * 1.4));
-      s.mesh.rotation.x += realDt * 12;
-      s.mesh.rotation.y += realDt * 9;
+      s.mesh.scale.setScalar(Math.max(0.01, k * 1.0));
     }
 
-    // White-flash decay.
+    // Rim-glow flash decay (warm glow, not blown-out white).
     for (const [group, rem] of flash) {
       const r = rem - realDt;
       const list = emissiveByGroup.get(group);
@@ -201,13 +209,13 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
         flash.set(group, r);
         const k = r / FLASH_SECONDS;
         for (const o of list) {
-          o.mat.emissive.setHex(0xffffff);
-          o.mat.emissiveIntensity = 0.2 + 0.9 * k;
+          o.mat.emissive.setHex(0xffd9a0); // warm spark glow, not pure white
+          o.mat.emissiveIntensity = o.inten + FLASH_MAX_INTENSITY * k;
         }
       }
     }
 
-    // Squash/stretch decay.
+    // Squash/stretch decay (gentle).
     for (const [group, rem] of squash) {
       const r = rem - realDt;
       if (r <= 0) {
@@ -216,8 +224,8 @@ export function createJuice(sceneApi: SceneApi): JuiceApi {
       } else {
         squash.set(group, r);
         const k = r / SQUASH_SECONDS;
-        const s = 1 + 0.28 * k;
-        group.scale.set(s, 1 - 0.2 * k, s);
+        const s = 1 + SQUASH_AMOUNT * k;
+        group.scale.set(s, 1 - SQUASH_AMOUNT * 0.7 * k, s);
       }
     }
   }
