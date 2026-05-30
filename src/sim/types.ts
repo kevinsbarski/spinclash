@@ -70,7 +70,7 @@ export const TUNING = {
   bowlPull: 2.2,
   knockbackScale: 1.0,
   restitution: 0.8,             // collision bounciness 0..1 (was hardcoded in physics)
-  spinDrainScale: 0.22,         // THE fix: collisions were ~10x too strong; a fight now needs many exchanges (was 0.6)
+  spinDrainScale: 0.13,         // softer per-hit chip (~0.8% normal / ~2% hard of the 140 pool); was 0.22/0.6
   shieldDrainMul: 0.45,
   shieldKnockbackMul: 0.6,
   wobbleThreshold: 35,          // keep the wobble band at 25% of the new 140 pool (was 25 of 100)
