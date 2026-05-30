@@ -1,9 +1,11 @@
 // src/ui/buildselect.ts
-// Pre-run "assemble your beyblade" screen: pick one part per slot (Crest / Core /
-// Tip), see a live stat readout, then launch. The Crest sets the top's type (and
-// its spirit). Emits (type, build) to onLaunch. Injects its own DOM + styles.
+// Pre-run "assemble your beyblade" screen: pick one OWNED part per slot (Crest /
+// Core / Tip), see a live stat readout + active synergies, then launch. The Crest
+// sets the top's type (and its spirit). Cards are re-rendered on each show() so
+// parts bought in the shop appear. Emits (type, build) to onLaunch.
 import type { TopType } from '../sim/types';
 import { PARTS, SPIRITS, type Build, type Part, type Slot } from '../sim/parts';
+import { activeSynergies } from '../sim/synergies';
 
 export interface BuildSelectApi {
   show(): void;
@@ -24,9 +26,10 @@ const TYPE_ACCENT: Record<TopType, string> = {
   balance: '#e8edff',
 };
 
-const partsFor = (slot: Slot): Part[] => Object.values(PARTS).filter((p) => p.slot === slot);
+// Owned parts in a slot, in registry order.
+const ownedPartsFor = (slot: Slot, owned: string[]): Part[] =>
+  Object.values(PARTS).filter((p) => p.slot === slot && owned.includes(p.id));
 
-// A short human stat blurb for a part card.
 function statBlurb(p: Part): string {
   if (p.slot === 'crest') return `${p.stats.type ?? 'balance'} type`;
   const s = p.stats;
@@ -60,79 +63,92 @@ const STYLE = `
 .sc-bs__readout{display:flex;gap:18px;color:#cdd6ff;font-size:13px;font-weight:700;margin-top:4px;}
 .sc-bs__readout b{color:#ffd23d;}
 .sc-bs__spirit{font-size:13px;color:#b9a0ff;font-weight:700;}
+.sc-bs__syn{font-size:13px;color:#ffd23d;font-weight:800;min-height:16px;}
 .sc-bs__go{margin-top:8px;padding:12px 34px;border:0;border-radius:10px;cursor:pointer;
   background:linear-gradient(90deg,#1e6fff,#5ad1ff);color:#06122a;font-weight:900;font-size:16px;letter-spacing:.05em;}
 .sc-bs__go:hover{filter:brightness(1.1);}
 `;
 
-export function createBuildSelect(onLaunch: (type: TopType, build: Build) => void): BuildSelectApi {
+export function createBuildSelect(
+  onLaunch: (type: TopType, build: Build) => void,
+  getOwned: () => string[],
+): BuildSelectApi {
   const style = document.createElement('style');
   style.textContent = STYLE;
   document.head.appendChild(style);
 
-  // Default selection: attack crest + stock core + stock tip.
+  // Default selection uses only DEFAULT_OWNED parts (always legal/owned).
   const sel: Build = { crest: 'crest_attack', core: 'core_stock', tip: 'tip_stock' };
 
   const root = document.createElement('div');
   root.className = 'sc-bs';
-
-  const rowsHtml = SLOTS.map(({ slot, label, sub }) => {
-    const cards = partsFor(slot)
-      .map((p) => {
-        const accent = p.slot === 'crest' && p.stats.type ? TYPE_ACCENT[p.stats.type] : '#cdd6ff';
-        const isSel = sel[slot] === p.id;
-        return (
-          `<div class="sc-bs__card${isSel ? ' is-sel' : ''}" data-slot="${slot}" data-id="${p.id}" ` +
-          `style="border-top:3px solid ${accent}">` +
-          `<div class="nm">${p.name}</div><div class="bl">${statBlurb(p)}</div></div>`
-        );
-      })
-      .join('');
-    return (
-      `<div class="sc-bs__row"><div class="sc-bs__slot"><b>${label}</b><span>${sub}</span></div>` +
-      `<div class="sc-bs__cards">${cards}</div></div>`
-    );
-  }).join('');
-
   root.innerHTML =
     `<div class="sc-bs__title">ASSEMBLE YOUR BEYBLADE</div>` +
-    rowsHtml +
+    `<div class="sc-bs__rows"></div>` +
     `<div class="sc-bs__readout" id="sc-bs-readout"></div>` +
     `<div class="sc-bs__spirit" id="sc-bs-spirit"></div>` +
+    `<div class="sc-bs__syn" id="sc-bs-syn"></div>` +
     `<button class="sc-bs__go">LAUNCH ▸</button>`;
   document.body.appendChild(root);
 
+  const rowsEl = root.querySelector<HTMLElement>('.sc-bs__rows')!;
   const readout = root.querySelector<HTMLElement>('#sc-bs-readout')!;
   const spiritEl = root.querySelector<HTMLElement>('#sc-bs-spirit')!;
+  const synEl = root.querySelector<HTMLElement>('#sc-bs-syn')!;
 
   const crestType = (): TopType => PARTS[sel.crest]?.stats.type ?? 'balance';
 
-  function refresh(): void {
-    // selection highlight
-    root.querySelectorAll<HTMLElement>('.sc-bs__card').forEach((c) => {
-      const slot = c.dataset.slot as Slot;
-      c.classList.toggle('is-sel', sel[slot] === c.dataset.id);
+  // Rebuild the card rows from the current owned set; clamp any selection that is
+  // no longer owned back to a safe default so `sel` always references owned parts.
+  function renderRows(owned: string[]): void {
+    for (const { slot } of SLOTS) {
+      if (!owned.includes(sel[slot])) {
+        const first = ownedPartsFor(slot, owned)[0];
+        if (first) sel[slot] = first.id;
+      }
+    }
+    rowsEl.innerHTML = SLOTS.map(({ slot, label, sub }) => {
+      const cards = ownedPartsFor(slot, owned)
+        .map((p) => {
+          const accent = p.slot === 'crest' && p.stats.type ? TYPE_ACCENT[p.stats.type] : '#cdd6ff';
+          return (
+            `<div class="sc-bs__card" data-slot="${slot}" data-id="${p.id}" ` +
+            `style="border-top:3px solid ${accent}">` +
+            `<div class="nm">${p.name}</div><div class="bl">${statBlurb(p)}</div></div>`
+          );
+        })
+        .join('');
+      return (
+        `<div class="sc-bs__row"><div class="sc-bs__slot"><b>${label}</b><span>${sub}</span></div>` +
+        `<div class="sc-bs__cards">${cards}</div></div>`
+      );
+    }).join('');
+
+    rowsEl.querySelectorAll<HTMLElement>('.sc-bs__card').forEach((card) => {
+      card.addEventListener('click', () => {
+        sel[card.dataset.slot as Slot] = card.dataset.id!;
+        refresh();
+      });
     });
-    // live stat readout (relative to a neutral 1.0 baseline)
+  }
+
+  function refresh(): void {
+    rowsEl.querySelectorAll<HTMLElement>('.sc-bs__card').forEach((c) => {
+      c.classList.toggle('is-sel', sel[c.dataset.slot as Slot] === c.dataset.id);
+    });
     const core = PARTS[sel.core].stats;
     const tip = PARTS[sel.tip].stats;
-    const pct = (v?: number) => `${v && v !== 1 ? (v > 1 ? '+' : '') + Math.round((v - 1) * 100) + '%' : '—'}`;
+    const pct = (v?: number) =>
+      `${v && v !== 1 ? (v > 1 ? '+' : '') + Math.round((v - 1) * 100) + '%' : '—'}`;
     readout.innerHTML =
       `Weight <b>${pct(core.massMul)}</b>` +
       `Stamina <b>${pct(core.maxSpinMul)}</b>` +
       `Speed <b>${pct(tip.speedMul)}</b>` +
       `Drain <b>${pct((core.decayMul ?? 1) * (tip.decayMul ?? 1))}</b>`;
-    const sp = SPIRITS[crestType()];
-    spiritEl.textContent = `Spirit: ${sp.name}`;
+    spiritEl.textContent = `Spirit: ${SPIRITS[crestType()].name}`;
+    const syn = activeSynergies(sel);
+    synEl.textContent = syn.length ? `⚡ Synergy: ${syn.map((s) => s.name).join(', ')}` : '';
   }
-
-  root.querySelectorAll<HTMLElement>('.sc-bs__card').forEach((card) => {
-    card.addEventListener('click', () => {
-      const slot = card.dataset.slot as Slot;
-      sel[slot] = card.dataset.id!;
-      refresh();
-    });
-  });
 
   let shown = false;
   root.querySelector<HTMLButtonElement>('.sc-bs__go')!.addEventListener('click', () => {
@@ -143,8 +159,9 @@ export function createBuildSelect(onLaunch: (type: TopType, build: Build) => voi
 
   function show(): void {
     shown = true;
-    root.classList.add('is-show');
+    renderRows(getOwned()); // reflect any newly-bought parts
     refresh();
+    root.classList.add('is-show');
   }
   function hide(): void {
     shown = false;

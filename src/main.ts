@@ -12,9 +12,11 @@ import { createSfx } from './render/sfx';
 import { createHud } from './ui/hud';
 import { createBuildSelect } from './ui/buildselect';
 import { createBoonPick } from './ui/boonpick';
+import { createShop } from './ui/shop';
 import { createTuner } from './ui/tuner';
 import { createInitialState } from './sim/match';
 import { createRun, stepRun, chooseBoon, type RunState } from './sim/run';
+import { loadMeta, saveMeta, buy, bankCoins, type Meta } from './sim/meta';
 import type { SimEvent } from './sim/types';
 
 function main(): void {
@@ -32,18 +34,36 @@ function main(): void {
 
   let run: RunState | null = null;
   let seed = 1;
+  let meta: Meta = loadMeta(); // persistent coins + unlocked parts
 
   const boonPick = createBoonPick((index) => {
     if (run) chooseBoon(run, index);
   });
 
-  const select = createBuildSelect((playerType, build) => {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff; // vary runs without Math.random in sim
-    run = createRun(playerType, seed, build);
-    scene.setBuild('player', run.build); // assemble the chosen 3-part body + spirit
-    input.launchPressed(); // clear any stale Space latch from the menu
-  });
-  select.show();
+  const select = createBuildSelect(
+    (playerType, build) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff; // vary runs without Math.random in sim
+      run = createRun(playerType, seed, build);
+      scene.setBuild('player', run.build); // assemble the chosen 3-part body + spirit
+      input.launchPressed(); // clear any stale Space latch from the menu
+    },
+    () => meta.unlockedParts, // picker shows only owned parts
+  );
+
+  // Between-run shop: buy persists + returns the new Meta; "To Garage" opens the picker.
+  const shop = createShop(
+    (id) => {
+      const r = buy(meta, id);
+      if (r.ok) {
+        meta = r.meta;
+        saveMeta(meta);
+      }
+      return meta;
+    },
+    () => select.show(),
+  );
+
+  select.show(); // first screen is the picker (new player can play immediately)
 
   const dt = 1 / 60;
   let realDt = dt;
@@ -56,11 +76,13 @@ function main(): void {
       const r = run;
       if (!r) return; // on the select screen — sim paused
 
-      // New run after a game over.
+      // Game over → bank this run's coins into meta (once), then open the shop.
       if (r.phase === 'gameover' && input.restartPressed()) {
-        run = null;
+        meta = bankCoins(meta, r.coins);
+        saveMeta(meta);
+        run = null; // clear atomically so this branch can't double-bank
         offering = false;
-        select.show();
+        shop.show(meta);
         return;
       }
 
