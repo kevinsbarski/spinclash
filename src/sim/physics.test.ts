@@ -22,6 +22,8 @@ function makeTop(over: Partial<Top> = {}): Top {
     speedMul: 1,
     lifesteal: 0,
     dashCdMul: 1,
+    ringoutRisk: 1,
+    partDecayMul: 1,
     ...over,
   };
 }

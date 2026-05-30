@@ -13,6 +13,7 @@ import {
 } from './types';
 import { createInitialState, step } from './match';
 import { applyLoadout, createLoadout, makeRng, rollBoons, type Boon, type Loadout } from './boons';
+import { applyParts, stockBuild, type Build } from './parts';
 
 export type RunPhase = 'launch' | 'fighting' | 'choosing' | 'gameover';
 
@@ -22,6 +23,7 @@ export interface RunState {
   cleared: number; // fights won this run (score)
   coins: number;
   playerType: TopType;
+  build: Build;        // the player's 3-part build (crest sets type)
   loadout: Loadout;
   game: GameState;
   launch: LaunchState;
@@ -52,6 +54,8 @@ function buildFight(run: RunState): GameState {
   const enemyType = enemyTypeForFight(run.fight, run.rng);
   const g = createInitialState(run.playerType, enemyType);
   const player = g.tops.find((t) => t.id === 'player')!;
+  // Parts deltas first (over the per-type base), then boons multiply on top.
+  applyParts(player, run.build);
   applyLoadout(player, run.loadout);
   // Scale enemy tankiness slightly with depth so later fights aren't trivial.
   const enemy = g.tops.find((t) => t.id === 'enemy')!;
@@ -61,13 +65,16 @@ function buildFight(run: RunState): GameState {
   return g;
 }
 
-export function createRun(playerType: TopType, seed = 1): RunState {
+export function createRun(playerType: TopType, seed = 1, build?: Build): RunState {
+  // Default to the all-neutral stock build for the chosen type (preserves balance).
+  const playerBuild = build ?? stockBuild(playerType);
   const run: RunState = {
     phase: 'launch',
     fight: 1,
     cleared: 0,
     coins: 0,
     playerType,
+    build: playerBuild,
     loadout: createLoadout(),
     game: createInitialState(playerType, 'balance'),
     launch: freshLaunch(),

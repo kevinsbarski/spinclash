@@ -44,10 +44,12 @@ function tryDash(top: Top, dir: { x: number; y: number }): SimEvent | null {
   return { kind: 'dash', who: top.id };
 }
 
-// The Spirit move: lunge toward the opponent and, if in range, deliver a big
-// type-scaled shockwave (knockback + spin damage). Consumes the caller's charge.
-export function triggerSpecial(self: Top, opponent: Top): SimEvent[] {
-  const events: SimEvent[] = [{ kind: 'special', who: self.id }];
+// The Spirit move: erupt the bey's avatar, lunge toward the opponent and, if in
+// range, deliver a type-scaled shockwave (knockback + spin damage) PLUS a themed
+// per-type spirit buff. `charge` is captured here (the caller zeroes it after) so
+// the render layer can scale the avatar by how full the meter was.
+export function triggerSpecial(self: Top, opponent: Top, charge = self.specialCharge): SimEvent[] {
+  const events: SimEvent[] = [{ kind: 'special', who: self.id, charge }];
 
   const dx = opponent.pos.x - self.pos.x;
   const dy = opponent.pos.y - self.pos.y;
@@ -59,11 +61,31 @@ export function triggerSpecial(self: Top, opponent: Top): SimEvent[] {
   self.vel.x = ux * TUNING.specialLungeSpeed;
   self.vel.y = uy * TUNING.specialLungeSpeed;
 
+  // Themed spirit buff (small immediate mechanical effect; no timers):
+  //  STAMINA serpent / DEFENSE turtle restore spin (turtle = smaller "harden"),
+  //  BALANCE tiger restores a little; ATTACK phoenix's bonus is extra knockback
+  //  applied in the shockwave below.
+  if (self.type === 'stamina') {
+    self.spin = Math.min(self.maxSpin, self.spin + TUNING.spiritStaminaHeal);
+  } else if (self.type === 'defense') {
+    self.spin = Math.min(self.maxSpin, self.spin + TUNING.spiritStaminaHeal * 0.5);
+  } else if (self.type === 'balance') {
+    self.spin = Math.min(self.maxSpin, self.spin + TUNING.spiritStaminaHeal * 0.4);
+  }
+
   // Shockwave on a nearby, living opponent.
   if (opponent.state !== 'dead' && d < TUNING.specialShockRadius) {
-    const kb = opponent.shielding
-      ? TUNING.specialKnockback * TUNING.shieldKnockbackMul
-      : TUNING.specialKnockback;
+    // ATTACK phoenix adds extra knockback on the spirit hit; BALANCE a little.
+    const attackBonus =
+      self.type === 'attack'
+        ? TUNING.spiritAttackKnockback
+        : self.type === 'balance'
+          ? TUNING.spiritAttackKnockback * 0.4
+          : 0;
+    const kb =
+      (opponent.shielding
+        ? TUNING.specialKnockback * TUNING.shieldKnockbackMul
+        : TUNING.specialKnockback) + attackBonus;
     opponent.vel.x += (ux * kb) / opponent.mass;
     opponent.vel.y += (uy * kb) / opponent.mass;
 

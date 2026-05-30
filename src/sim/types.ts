@@ -46,7 +46,7 @@ export type SimEvent =
   | { kind: 'wobble'; who: Top['id'] }
   | { kind: 'ringout'; who: Top['id'] }
   | { kind: 'ko'; who: Top['id'] }
-  | { kind: 'special'; who: Top['id'] };
+  | { kind: 'special'; who: Top['id']; charge: number };
 
 export interface GameState {
   tops: Top[];                 // [player, enemy]
@@ -81,6 +81,8 @@ export const TUNING = {
   specialShockRadius: 2.6,
   specialKnockback: 15,
   specialSpinDamage: 20,
+  spiritStaminaHeal: 12,        // spin restored by the stamina spirit buff (others scale this)
+  spiritAttackKnockback: 10,    // extra knockback added by the attack spirit buff
   launchMinSpinFrac: 0.7,       // starting spin fraction at a poor launch
   launchBonusFrac: 0.45,        // extra fraction from a perfect launch (=> up to 1.15x overcharge)
   launchSweepSpeed: 1.3,        // launch power units per second (triangle 0..1)
